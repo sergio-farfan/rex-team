@@ -1,0 +1,32 @@
+#!/bin/bash
+# ==============================================================================
+#  Title        : rex-team - Herdr-style agent teams for Rex
+#  File         : rex-team
+#  Description  : Starts named agents from role templates in Rex panes, lists and
+#                 waits on this pane's children (OSC 7501 status), passes guarded
+#                 messages between parent, children and siblings, reads and closes
+#                 children. A thin wrapper: the work is Lua run with "rex do".
+#  Author       : Sergio Farfan
+#  Version      : 0.2.0
+#  Created      : 2026-12-03
+#  Runtime      : bash  |  Python >= 3.9  |  rex (Rex CLI, Lua 5.1)
+# ==============================================================================
+# Usage:
+#   rex-team spawn [--cwd DIR] [--model M] [--effort E] [--peers a,b] [--here] [--dry-run] <template> <name> "<task>"
+#   rex-team spawn [--cwd DIR] [--here] cmd <name> -- <program> [args...]
+#   rex-team ls [--all] | wait [--any] [--timeout S] | send <parent|name> "<text>"
+#   rex-team read <name> [--lines N] | kill <name> | whoami | templates
+#   Global: --json (machine-readable output)
+# Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child is blocked.
+# Location: ~/bin/rex/ (local to this laptop, separate from ~/bin/herdr).
+set -euo pipefail
+case "${1:-}" in ""|-h|--help|help) sed -n '/^# Usage:/,/^# Location:/p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+[ -n "${REX_BLOCK:-}" ] || { echo "rex-team: REX_BLOCK is not set (not running in a Rex pane)" >&2; exit 2; }
+DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# The caller's own process tree, for the "is this really your pane" check.
+PIDS=$$; P=$PPID
+while [ -n "$P" ] && [ "$P" -gt 1 ]; do PIDS="$PIDS,$P"; P=$(ps -o ppid= -p "$P" 2>/dev/null | tr -d ' '); done
+JSON=0; ARGS=()
+for a in "$@"; do if [ "$a" = "--json" ]; then JSON=1; else ARGS+=("$a"); fi; done
+PAYLOAD=$(python3 -I -c 'import json,sys; print(json.dumps({"lib":sys.argv[1],"pids":sys.argv[2],"json":sys.argv[3]=="1","cwd":sys.argv[4],"argv":sys.argv[5:]}))' "$DIR/lua" "$PIDS" "$JSON" "$PWD" ${ARGS[@]+"${ARGS[@]}"})
+exec rex do "$DIR/lua/main.lua" --args - <<<"$PAYLOAD"
