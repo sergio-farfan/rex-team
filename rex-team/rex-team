@@ -7,7 +7,7 @@
 #                 messages between parent, children and siblings, reads and closes
 #                 children. A thin wrapper: the work is Lua run with "rex do".
 #  Author       : Sergio Farfan
-#  Version      : 0.2.0
+#  Version      : 0.3.0
 #  Created      : 2026-12-03
 #  Runtime      : bash  |  Python >= 3.9  |  rex (Rex CLI, Lua 5.1)
 # ==============================================================================
@@ -16,6 +16,7 @@
 #   rex-team spawn [--cwd DIR] [--here] cmd <name> -- <program> [args...]
 #   rex-team ls [--all] | wait [--any] [--timeout S] | send <parent|name> "<text>"
 #   rex-team read <name> [--lines N] | kill <name> | whoami | templates
+#   rex-team adopt [<old pane>]   take over the children of a pane that no longer runs an agent
 #   Global: --json (machine-readable output)
 # Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child is blocked.
 # Location: ~/bin/rex/ (local to this laptop, separate from ~/bin/herdr).

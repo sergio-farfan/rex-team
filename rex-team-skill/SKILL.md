@@ -39,13 +39,16 @@ $R read rev-x --lines 60                          # a child's screen
 $R send rev-x "<follow-up>"                       # child, sibling or parent only; agents only
 $R kill rev-x                                     # once its work is accepted
 $R whoami
+$R adopt [<old pane>]                             # after a restart resumed you in another pane: take over your old pane's children
 ```
 
 ## Rules
 
 1. Put the whole task in `spawn` (a first message to a booting agent can be
    lost; spawn refuses a launch without a task). One child per disjoint file
-   scope; at most 10 live children.
+   scope; at most 10 live children. Claude children start one at a time
+   (about 6 to 7 s each on an idle machine, up to 40 s): with several
+   starting together, Rex's hook missed their resume records.
 2. Model and effort: each template carries its own (medium by default; the
    review tiers in `~/.claude/rules/code-review.md` decide which reviewer).
    Pass `--model` / `--effort` to override; never let a child inherit xhigh.
@@ -61,6 +64,17 @@ $R whoami
 7. A child stopped on a dialog (folder trust, permission) shows as blocked
    or, if it reports nothing, as stopped after 3 minutes: `$R read` it and ask
    the operator. `--cwd` should be a folder Claude Code already trusts.
+
+## After a Rex server restart
+
+Pane ids survive; Claude children come back in their conversation (Rex's
+resume rules); plain `cmd` children come back as a shell and count as
+exited. The watcher starts again with the next `ls`, `wait` or `send`. If
+this session was resumed in a different pane, run `$R adopt` to list the
+old parent pane and `$R adopt <old pane>` to take over its children. Adopt
+first: closing the old pane before adopting closes its children (unless they
+were started with `--outlive-parent`). Adopt only this session's own previous
+pane; another session's children are not yours.
 
 ## Palette (Rex app)
 

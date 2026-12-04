@@ -99,6 +99,32 @@ function M.spawn(p)
     return { name = full, cwd = p.cwd, command = command, dry_run = true }
   end
 
+  -- Claude Code children start one at a time: with several starting at once,
+  -- Rex's SessionStart hook missed reporting most of them (2 of 3 had no
+  -- resume record, 3 Dec 2026). The CLI waits for each child's record; the
+  -- palette (no rex.sleep there) skips the wait.
+  local serial = p.kind ~= "cmd" and rex.sleep ~= nil and command[1] == "claude" and os.getenv("REX_TEAM_PARALLEL") ~= "1"
+  local lock = util.state_dir() .. "/launch.lock"
+  if serial then
+    util.mkdir_p(util.state_dir())
+    local got = false
+    for _ = 1, 180 do
+      local r = rex.exec({ "mkdir", lock })
+      if r and r.ok then
+        got = true
+        break
+      end
+      local st = rex.exec({ "find", lock, "-maxdepth", "0", "-mmin", "+1" })
+      if st and st.ok and st.stdout ~= "" then
+        os.remove(lock) -- older than a minute: a crashed launch left it
+      end
+      rex.sleep(0.5)
+    end
+    if not got then
+      util.fail("another launch holds " .. lock .. " for too long")
+    end
+  end
+
   local options = { command = command, cwd = p.cwd }
   if p.kind == "cmd" then
     options.exit = { on_completion = false } -- keep the pane so its exit status stays readable
@@ -115,13 +141,35 @@ function M.spawn(p)
     res, err = rex.session.new_window({ session_id = p.session_id, window_label = "agents " .. parent_name, focus = false, layout = layout })
   end
   if not res then
+    if serial then
+      os.remove(lock)
+    end
     util.fail("could not open the pane: " .. tostring(err))
+  end
+  local resumable, waited = nil, nil
+  if serial then
+    local t0 = os.time()
+    for _ = 1, 80 do
+      local rr = agents.call("program_resume_records", res.block_ids[1])
+      if rr and rr.records and #rr.records > 0 then
+        resumable = rr.records[1].trusted == true
+        break
+      end
+      rex.sleep(0.5)
+    end
+    waited = os.time() - t0
+    if resumable == nil then
+      print("rex-team: warning: no resume record for " .. full .. " after " .. waited .. " s; it may not come back after a Rex restart")
+    end
+    os.remove(lock)
   end
   local rec = {
     block_id = res.block_ids[1],
     name = full,
     short_name = p.short_name,
     kind = p.kind,
+    program = command[1] and command[1]:match("([^/]+)$") or nil,
+    server_instance = util.server_instance(),
     parent = p.parent,
     parent_name = parent_name,
     session_id = p.session_id,
@@ -129,6 +177,8 @@ function M.spawn(p)
     task = task and task:sub(1, 200) or nil,
     peers = peers,
     outlive_parent = p.outlive_parent or nil,
+    resumable = resumable,
+    resume_wait_s = waited,
     started_at = os.time(),
   }
   local ok, perr = registry.put(rec)

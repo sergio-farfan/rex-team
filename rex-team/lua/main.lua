@@ -51,6 +51,9 @@ local function parse(spec)
 end
 
 local function need_me()
+  if #util.list_dir(registry.dir()) > 0 then
+    pcall(spawn.ensure_watcher) -- a server restart ends the watcher; start it again
+  end
   if not me then
     util.fail("REX_BLOCK is not set: run rex-team inside a Rex pane")
   end
@@ -88,6 +91,15 @@ local function effective(rec)
     end
     if type(proc.last_exit) == "table" then
       return "exited", "exit " .. tostring(proc.last_exit.code or proc.last_exit.exit_code or "?")
+    end
+    -- After a server restart a plain program does not come back: its pane
+    -- opens a shell instead, which never exits on its own. Only after a
+    -- restart: a running shell script also shows a shell in the foreground.
+    local SHELLS = { zsh = true, bash = true, sh = true, fish = true, dash = true, ksh = true }
+    local prog = agents.program(proc)
+    local restarted = rec.server_instance == nil or rec.server_instance ~= util.server_instance()
+    if restarted and prog and SHELLS[prog] then
+      return "exited", "came back as a shell"
     end
     return "working", "running"
   end
@@ -163,6 +175,60 @@ function commands.spawn()
     print(rec.dry_run and rex.json.encode(rec, { indent = true }) or string.format("started %s in %s", rec.name, rec.block_id))
   end
   return out(rec)
+end
+
+-- adopt <pane>: take over the children of a pane that no longer runs an agent
+-- (for example after a restart, when the parent was resumed in another tab).
+-- Refused while that pane still runs an agent. Without <pane>, lists candidates.
+function commands.adopt()
+  local _, rest = parse({})
+  need_me()
+  local groups = {}
+  for _, rec in ipairs(registry.all()) do
+    if rec.parent ~= me then
+      groups[rec.parent] = groups[rec.parent] or { name = rec.parent_name, kids = {} }
+      table.insert(groups[rec.parent].kids, rec)
+    end
+  end
+  local who = rest[1]
+  if not who then
+    local list = {}
+    for parent, g in pairs(groups) do
+      local alive = agents.status(parent) ~= "gone"
+      local is_agent = alive and agents.is_agent(parent)
+      list[#list + 1] = { parent = parent, name = g.name, children = #g.kids, parent_runs_agent = is_agent and true or false }
+      if not rex.args.json then
+        print(string.format("%-10s %-44s %d children%s", g.name, parent, #g.kids, is_agent and "  (still runs an agent: cannot adopt)" or ""))
+      end
+    end
+    return out(list)
+  end
+  local old
+  for parent, g in pairs(groups) do
+    if parent == who or g.name == who or util.short(parent) == who then
+      old = parent
+    end
+  end
+  if not old then
+    util.fail("no rex-team children belong to " .. who)
+  end
+  if agents.status(old) ~= "gone" and agents.is_agent(old) then
+    util.fail("refused: " .. groups[old].name .. " still runs an agent; only its own session can hand its children over")
+  end
+  local myname = my_name()
+  local moved = {}
+  for _, rec in ipairs(groups[old].kids) do
+    rec.parent = me
+    rec.parent_name = myname
+    rec.adopted_from = old
+    registry.put(rec)
+    moved[#moved + 1] = rec.name
+  end
+  spawn.ensure_watcher()
+  if not rex.args.json then
+    print("adopted " .. table.concat(moved, ", "))
+  end
+  return out({ adopted = moved, from = old })
 end
 
 function commands.ls()
@@ -354,6 +420,6 @@ end
 
 local fn = commands[cmd or ""]
 if not fn then
-  util.fail("usage: rex-team <spawn|ls|wait|send|read|kill|whoami|templates> ... (rex-team help)")
+  util.fail("usage: rex-team <spawn|ls|wait|send|read|kill|adopt|whoami|templates> ... (rex-team help)")
 end
 fn()

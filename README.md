@@ -16,7 +16,7 @@ rex-team adds them on top of Rex's own commands and Lua API, the way
 | Know when a child is stuck or ends | a watcher (`rex do --all`, started by the first spawn) notes the parent |
 | Children end with their parent | the watcher closes them when the parent's pane closes (`--outlive-parent` to keep one) |
 | Slow commands without blocking yourself | `rex-team spawn cmd <name> -- <program>`, then `rex-team wait` |
-| Come back after a restart | Rex's own resume rules: a spawned Claude Code child gets a trusted OSC 7577 record with its model, effort and system prompt |
+| Come back after a restart | Rex's own resume rules: a spawned Claude Code child gets a trusted OSC 7577 record with its model, effort and system prompt; tested with a real server stop and start (pane ids and the registry survive, the watcher restarts, `rex-team adopt` if the parent came back in another pane) |
 
 ## Layout
 

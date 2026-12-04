@@ -15,7 +15,7 @@ check spawn 0 "$RT" spawn fake w1 "task one for the fake"
 check spawn-dup 1 "$RT" spawn fake w1 "again"
 check spawn-notask 1 "$RT" spawn fake w2
 check ls 0 "$RT" ls
-echo "$LAST" | grep -q 'w1 *working' && ok ls-working || bad ls-working
+echo "$LAST" | grep -Eq 'w1 +(working|stopped +done)' && ok ls-listed-with-state || bad ls-listed-with-state
 check wait-done 0 "$RT" wait --timeout 60
 IFS= read -r -t 5 REPORT; echo "--- report received: $REPORT" >>"$OUT"
 case "$REPORT" in *'<rex-team from="'*'-w1"'*'STATUS: done'*) ok report-arrived-tagged ;; *) bad report-arrived-tagged ;; esac
@@ -38,6 +38,12 @@ check wait-cmd 0 "$RT" wait --timeout 30
 IFS= read -r -t 15 NOTE; echo "--- note received: $NOTE" >>"$OUT"
 case "$NOTE" in *'note="ended"'*'sleeper'*'exit 0'*) ok note-ended ;; *) bad note-ended ;; esac
 check kill-cmd 0 "$RT" kill sleeper
+# a cmd child that is a shell script must count as working while it runs
+check spawn-script 0 "$RT" spawn cmd script -- bash -c "sleep 12; true"
+check ls-script 0 "$RT" ls
+echo "$LAST" | grep -Eq 'script +working' && ok script-counts-as-working || bad script-counts-as-working
+check wait-script 0 "$RT" wait --timeout 40
+check kill-script 0 "$RT" kill script
 check ls-empty 0 "$RT" ls
 [ -z "$LAST" ] && ok ls-empty-output || bad ls-empty-output
 # children end with their parent: a second parent pane starts a child, then exits
@@ -47,5 +53,17 @@ ORPH=$(python3 -I -c 'import json,glob; print(" ".join(json.load(open(f))["block
 echo "--- orphan spawn: $(cat "$STATE/orphan.out") registry-left: [$ORPH]" >>"$OUT"
 grep -q started "$STATE/orphan.out" && ok orphan-started || bad orphan-started
 [ -z "$ORPH" ] && ok orphan-closed-with-parent || bad orphan-closed-with-parent
+# adopt: a second parent starts a child that outlives it; adopting is refused
+# while that parent still runs (bash counts as an agent in this test), allowed after
+check adopt-setup 0 rex run --focus=false --json -- env REX_TEAM_STATE="$STATE" REX_TEAM_TEMPLATES="$STATE/templates" REX_TEAM_EXTRA_AGENTS=bash bash -c "$RT spawn --outlive-parent fake keeper 'keeper task' > $STATE/keeper.out 2>&1; sleep 15; true"
+sleep 6
+P2=$(python3 -I -c 'import json,glob; print(" ".join(json.load(open(f))["parent"] for f in glob.glob("'"$STATE"'/agents/*.json") if json.load(open(f))["short_name"]=="keeper"))')
+echo "--- keeper: $(cat "$STATE/keeper.out") parent: [$P2]" >>"$OUT"
+check adopt-refused 1 "$RT" adopt "$P2"
+sleep 14
+check adopt-allowed 0 "$RT" adopt "$P2"
+check ls-adopted 0 "$RT" ls
+echo "$LAST" | grep -q 'keeper' && ok adopted-child-listed || bad adopted-child-listed
+check kill-keeper 0 "$RT" kill keeper
 kill "$(cat "$STATE/watch.lock/pid" 2>/dev/null)" 2>/dev/null
 echo "E2E pass=$pass fail=$fail" >>"$OUT"

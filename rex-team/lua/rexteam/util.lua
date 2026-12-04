@@ -125,6 +125,12 @@ function M.strip_controls(s)
   return (s:gsub("[%z\1-\8\11-\31\127]", ""))
 end
 
+-- The running Rex server's instance id: it changes when the server restarts.
+function M.server_instance()
+  local st = rex.call("server.status", {})
+  return st and st.instance_id or nil
+end
+
 function M.split_list(s)
   local out = {}
   for w in tostring(s or ""):gmatch("[^,%s]+") do
