@@ -4,30 +4,94 @@
 #  File         : rex-team
 #  Description  : Starts named agents from role templates in Rex panes, lists and
 #                 waits on this pane's children (OSC 7501 status), passes guarded
-#                 messages between parent, children and siblings, reads and closes
-#                 children. A thin wrapper: the work is Lua run with "rex do".
+#                 messages between parent, children and peer siblings, reads and
+#                 closes children. A thin wrapper: the work is Lua run with "rex do".
 #  Author       : Sergio Farfan
-#  Version      : 0.3.0
+#  Version      : 0.4.0
 #  Created      : 2026-12-03
 #  Runtime      : bash  |  Python >= 3.9  |  rex (Rex CLI, Lua 5.1)
 # ==============================================================================
 # Usage:
-#   rex-team spawn [--cwd DIR] [--model M] [--effort E] [--peers a,b] [--here] [--dry-run] <template> <name> "<task>"
-#   rex-team spawn [--cwd DIR] [--here] cmd <name> -- <program> [args...]
-#   rex-team ls [--all] | wait [--any] [--timeout S] | send <parent|name> "<text>"
-#   rex-team read <name> [--lines N] | kill <name> | whoami | templates
-#   rex-team adopt [<old pane>]   take over the children of a pane that no longer runs an agent
-#   Global: --json (machine-readable output)
-# Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child is blocked.
+#   rex-team spawn [--cwd DIR] [--model M] [--effort E] [--peers a,b] [--here]
+#                  [--outlive-parent] [--dry-run] <template> <name> "<task>"
+#   rex-team spawn [--cwd DIR] [--here] [--outlive-parent] cmd <name> -- <program> [args...]
+#   rex-team ls [--all]                      this pane's children (--all: everyone's)
+#   rex-team wait [--any] [--ignore-blocked] [--timeout S]
+#                  --any: return as soon as one child that was working during this call stops
+#   rex-team send <parent|name> "<text>"     one short line
+#   rex-team send <parent|name> --file PATH  anything longer, or with quotes, backticks or $
+#   rex-team read <name> [--lines N]
+#   rex-team kill <name> | kill --all
+#   rex-team adopt [<old pane>] [--force]    take over the children of a pane that no longer runs an agent
+#   rex-team whoami | templates | version
+#   --json, before or after the command: machine-readable output
+# Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child needs attention.
 # Location: ~/bin/rex/ (local to this laptop, separate from ~/bin/herdr).
 set -euo pipefail
-case "${1:-}" in ""|-h|--help|help) sed -n '/^# Usage:/,/^# Location:/p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+usage() { sed -n '/^# Usage:/,/^# Location:/p' "$0" | sed 's/^# \{0,1\}//'; }
+case "${1:-}" in
+  -h|--help|help) usage; exit 0 ;;
+  "") usage >&2; exit 2 ;;
+esac
 [ -n "${REX_BLOCK:-}" ] || { echo "rex-team: REX_BLOCK is not set (not running in a Rex pane)" >&2; exit 2; }
-DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-# The caller's own process tree, for the "is this really your pane" check.
-PIDS=$$; P=$PPID
-while [ -n "$P" ] && [ "$P" -gt 1 ]; do PIDS="$PIDS,$P"; P=$(ps -o ppid= -p "$P" 2>/dev/null | tr -d ' '); done
-JSON=0; ARGS=()
-for a in "$@"; do if [ "$a" = "--json" ]; then JSON=1; else ARGS+=("$a"); fi; done
-PAYLOAD=$(python3 -I -c 'import json,sys; print(json.dumps({"lib":sys.argv[1],"pids":sys.argv[2],"json":sys.argv[3]=="1","cwd":sys.argv[4],"argv":sys.argv[5:]}))' "$DIR/lua" "$PIDS" "$JSON" "$PWD" ${ARGS[@]+"${ARGS[@]}"})
-exec rex do "$DIR/lua/main.lua" --args - <<<"$PAYLOAD"
+# The folder this command lives in, as it was called (~/bin/rex stays ~/bin/rex);
+# resolved through the link only when the command itself is a link.
+DIR=$(cd "$(dirname "$0")" && pwd)
+[ -f "$DIR/lua/main.lua" ] || DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# One python start does the rest. First it refuses a state or template folder
+# that lies in Herdr's files (as written or through a link), before anything
+# there is listed. Then: this process's ancestors (one ps call, for the "is
+# this really your pane" check), the registry's file names, the time to the
+# millisecond, where the folders really are, and the arguments, as JSON for
+# the Lua side. The arguments are passed on untouched.
+command -v python3 >/dev/null 2>&1 || { echo "rex-team: python3 is needed (Python 3.9 or later)" >&2; exit 2; }
+PAYLOAD=$(python3 -I -c '
+import json, os, subprocess, sys, time
+lib, pid, cwd, argv = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+home = os.path.expanduser("~")
+HERDR = ("/bin/herdr", "/.config/herdr", "/.local/state/herdr", "/.codex")
+def inside_herdr(path):
+    # as written and with links followed; macOS volumes do not tell upper from lower case
+    for p in (os.path.normpath(path), os.path.realpath(path)):
+        for h in (home, os.path.realpath(home)):
+            for bad in HERDR:
+                if p.lower().startswith((h + bad).lower()):
+                    return True
+    return False
+def refuse(what, path):
+    sys.stderr.write("rex-team: %s points into Herdr files (%s): refused, nothing was read\n" % (what, path))
+    sys.exit(1)
+state = os.environ.get("REX_TEAM_STATE") or os.path.join(home, ".local", "state", "rex-team")
+for part in (state, os.path.join(state, "agents"), os.path.join(state, "outbox")):
+    if inside_herdr(part):
+        refuse("REX_TEAM_STATE", state)
+templates = os.environ.get("REX_TEAM_TEMPLATES")
+if templates and inside_herdr(templates):
+    refuse("REX_TEAM_TEMPLATES", templates)
+parents, ps_ok = {}, True
+try:
+    out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+    for line in out.splitlines():
+        p = line.split()
+        if len(p) == 2:
+            parents[int(p[0])] = int(p[1])
+except Exception:
+    ps_ok = False
+if pid not in parents:
+    ps_ok = False
+chain, seen = [], set()
+while pid > 1 and pid not in seen:
+    seen.add(pid)
+    chain.append(str(pid))
+    pid = parents.get(pid, 0)
+try:
+    records = sorted(f for f in os.listdir(os.path.join(state, "agents")) if f.endswith(".json"))
+except OSError:
+    records = []
+out = {"lib": lib, "pids": ",".join(chain), "ps_ok": ps_ok, "cwd": cwd, "argv": argv, "records": records,
+       "now": "%.3f" % time.time(), "state_real": os.path.realpath(state)}
+if templates:
+    out["templates_real"] = os.path.realpath(templates)
+print(json.dumps(out))
+' "$DIR/lua" "$$" "$PWD" "$@")
+exec rex "do" "$DIR/lua/main.lua" --args - <<<"$PAYLOAD"

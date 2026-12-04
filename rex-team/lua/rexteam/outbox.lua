@@ -1,0 +1,190 @@
+-- rexteam.outbox: messages and notes that could not be typed yet, because
+-- the pane they are for is waiting on a prompt. They are kept as files and
+-- typed by the watcher once that pane is no longer blocked, so a report is
+-- never typed into a prompt and never dropped without a trace.
+local util = require("rexteam.util")
+
+local M = {}
+
+M.MAX_AGE = 24 * 3600 -- seconds a message is kept before it is given up
+-- Seconds a message is kept for a pane that cannot be read, or that runs no
+-- agent, counted from the first such answer: a Rex restart passes, and so
+-- does an agent that is being started again in its pane.
+M.GRACE = { unknown = 600, write = 600, not_agent = 120 }
+
+-- A message waits for a pane at a prompt, and for a program that has not
+-- reported its state yet (up to a day); for a pane that cannot be read or
+-- shows no agent, for the grace period above. For a closed pane, and for a
+-- program that never reports a state, it is written to the undelivered log
+-- at once: it must not be typed later into whatever starts there.
+function M.may_wait(code)
+  return code == "blocked" or code == "blocked_mid" or code == "silent" or M.GRACE[code] ~= nil
+end
+
+function M.dir()
+  return util.state_dir() .. "/outbox"
+end
+
+local function marker()
+  return util.state_dir() .. "/outbox.pending"
+end
+
+function M.undelivered_path()
+  return util.state_dir() .. "/undelivered.log"
+end
+
+local seq = 0
+
+-- entry: { to = block id, to_session, to_name, body, from, kind, require_status }
+function M.put(entry)
+  local ok, err = util.ensure_dir(M.dir())
+  if not ok then
+    return nil, err
+  end
+  entry.created_at = entry.created_at or os.time()
+  -- Oldest first by name: the sender's start time to the millisecond (the
+  -- wrapper passes it; Lua's clock counts whole seconds), then a counter.
+  seq = seq + 1
+  local ms = (tonumber(rex.args and rex.args.now) or os.time()) * 1000
+  local name = string.format("%015.0f-%06d-%s.json", ms, seq, util.token())
+  local wrote, werr = util.write_file(M.dir() .. "/" .. name, rex.json.encode(entry, { indent = true }))
+  if not wrote then
+    return nil, werr
+  end
+  -- the file first, then the marker: a flush that removed the marker either
+  -- lists this file or finds the marker set again
+  local marked, merr = util.write_file(marker(), tostring(os.time()))
+  if not marked then
+    return true, "the queue marker could not be written (" .. tostring(merr) .. "); the watcher finds the message at its next sweep"
+  end
+  return true
+end
+
+-- Cheap check (no process started): has anything been queued?
+function M.pending()
+  return util.exists(marker())
+end
+
+local function entries()
+  local files = util.list_dir(M.dir())
+  table.sort(files)
+  local out = {}
+  for _, f in ipairs(files) do
+    if f:match("%.json$") then
+      out[#out + 1] = { path = M.dir() .. "/" .. f, entry = rex.json.decode(util.read_file(M.dir() .. "/" .. f) or "") }
+    end
+  end
+  return out
+end
+
+-- Is a message for this pane still queued? (A new one must then go behind it.)
+function M.has_for(block_id)
+  for _, it in ipairs(entries()) do
+    if type(it.entry) == "table" and it.entry.to == block_id then
+      return true
+    end
+  end
+  return false
+end
+
+-- A message that will never be typed is written down for the operator.
+-- Returns true when it was written.
+function M.give_up(entry, why)
+  local line = rex.json.encode({
+    at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+    to = entry.to_name or entry.to,
+    from = entry.from,
+    kind = entry.kind,
+    why = why,
+    body = entry.body,
+  })
+  return util.append_file(M.undelivered_path(), line .. "\n") == true
+end
+
+function M.undelivered_count()
+  local s = util.read_file(M.undelivered_path())
+  if not s then
+    return 0
+  end
+  local n = 0
+  for _ in s:gmatch("[^\n]+") do
+    n = n + 1
+  end
+  return n
+end
+
+local function well_formed(e)
+  return type(e) == "table"
+    and type(e.to) == "string" and e.to:match("^block:[%x%-]+$") ~= nil
+    and type(e.body) == "string"
+    and type(e.created_at) == "number"
+    and (e.refused_at == nil or type(e.refused_at) == "number")
+    and (e.to_session == nil or type(e.to_session) == "string")
+end
+
+-- Try every queued message, oldest first; a pane keeps its order (once one
+-- of its messages cannot go, the later ones wait). deliver(entry) returns
+-- true, or nil, a reason and a code; gave_up(entry, why), when given, hears
+-- of each message written to the undelivered log. Returns how many are
+-- still queued and the set of panes they wait for.
+function M.flush(deliver, gave_up)
+  -- The marker goes before the folder is listed: a message queued while
+  -- this runs sets it again, so it is never left behind with no marker.
+  os.remove(marker())
+  local waiting, left = {}, 0
+  local function keep(e)
+    waiting[e.to] = true
+    left = left + 1
+  end
+  -- written down for the operator, then dropped; kept when it cannot be written down
+  local function drop(path, e, why)
+    if M.give_up(e, why) then
+      os.remove(path)
+      if gave_up then
+        gave_up(e, why)
+      end
+    else
+      keep(e)
+    end
+  end
+  for _, it in ipairs(entries()) do
+    local path, e = it.path, it.entry
+    if not well_formed(e) then
+      os.rename(path, path .. ".bad")
+    elseif waiting[e.to] then
+      left = left + 1
+    else
+      local ok, why, code = deliver(e)
+      local grace = M.GRACE[code]
+      if ok then
+        os.remove(path)
+      elseif not M.may_wait(code) then
+        drop(path, e, why)
+      elseif grace then
+        if not e.refused_at then
+          e.refused_at = os.time()
+          util.write_file(path, rex.json.encode(e, { indent = true }))
+        end
+        if os.time() - e.refused_at > grace then
+          drop(path, e, "given up after " .. util.age(os.time() - e.refused_at) .. ": " .. tostring(why))
+        else
+          keep(e)
+        end
+      elseif os.time() - e.created_at > M.MAX_AGE then
+        drop(path, e, "given up after " .. util.age(os.time() - e.created_at) .. ": " .. tostring(why))
+      else
+        if e.refused_at then -- readable again: the grace period starts anew next time
+          e.refused_at = nil
+          util.write_file(path, rex.json.encode(e, { indent = true }))
+        end
+        keep(e)
+      end
+    end
+  end
+  if left > 0 then
+    util.write_file(marker(), tostring(os.time()))
+  end
+  return left, waiting
+end
+
+return M

@@ -1,8 +1,11 @@
 -- rexteam.actions: palette actions for init.lua. Load from init.lua with:
 --   package.path = os.getenv("HOME") .. "/bin/rex/lua/?.lua;" .. package.path
 --   require("rexteam.actions")
--- Code lives in ~/bin/rex (repo ~/projects/git/rex-team). Each action also
--- takes its answers as arguments, so it runs without the palette (rex do).
+-- Code lives in ~/bin/rex (repo ~/projects/git/rex-team). The actions that
+-- start or close an agent act on the focused pane, so they run only from a
+-- key or the palette: run with "rex do <action>" the pane would come from the
+-- caller's environment, which is not checked the way the rex-team command
+-- checks its caller.
 local ok_team, team = pcall(function()
   return {
     util = require("rexteam.util"),
@@ -14,9 +17,17 @@ local ok_team, team = pcall(function()
 end)
 
 if ok_team then
-  local function child_items(parent)
+  local function by_hand(ctx)
+    if ctx.origin ~= "key" and ctx.origin ~= "palette" then
+      error("rex-team: this action runs from the palette or its key only; in scripts use the rex-team command", 0)
+    end
+  end
+
+  local function child_items(ctx)
+    team.agents.learn(ctx.block_id, ctx.session_id)
+    team.registry.refresh()
     local items = {}
-    for _, rec in ipairs(team.registry.children(parent)) do
+    for _, rec in ipairs(team.registry.children(ctx.block_id)) do
       local state = team.agents.status(rec.block_id)
       if state ~= "gone" then
         items[#items + 1] = { id = rec.block_id, title = rec.short_name, subtitle = rec.kind, detail = state, icon = "terminal" }
@@ -33,7 +44,7 @@ if ok_team then
     description = "Pick one of this pane's rex-team agents and focus it.",
     args = { block_id = "string?" },
     run = function(ctx, args)
-      local items = child_items(ctx.block_id)
+      local items = child_items(ctx)
       if #items == 0 then
         error("no rex-team agents started from this pane", 0)
       end
@@ -56,6 +67,9 @@ if ok_team then
     description = "Start a rex-team agent from a template as a child of this pane.",
     args = { template = "string?", name = "string?", task = "string?", cwd = "string?" },
     run = function(ctx, args)
+      by_hand(ctx)
+      team.agents.learn(ctx.block_id, ctx.session_id)
+      team.registry.refresh()
       local tpl = args.template
       if not tpl then
         local items = {}
@@ -72,7 +86,9 @@ if ok_team then
       local cwd = args.cwd
       if not cwd then
         local p = team.agents.call("pwd", ctx.block_id)
-        cwd = p and p.pwd and p.pwd:gsub("^file://[^/]*", "") or nil
+        if p and p.pwd then
+          cwd = team.util.percent_decode((p.pwd:gsub("^file://[^/]*", "")))
+        end
       end
       local rec = team.spawn.spawn{ parent = ctx.block_id, session_id = ctx.session_id, kind = tpl, short_name = name, words = { task }, cwd = cwd }
       return { name = rec.name, block_id = rec.block_id }
@@ -86,14 +102,30 @@ if ok_team then
     description = "Pick one of this pane's rex-team agents and close its pane.",
     args = { block_id = "string?" },
     run = function(ctx, args)
-      local id = args.block_id or rex.ui.pick{ title = "Close which agent?", items = child_items(ctx.block_id), confirm = "Close" }
+      by_hand(ctx)
+      local items = child_items(ctx)
+      local id = args.block_id
+      if not id then
+        if #items == 0 then
+          error("no rex-team agents started from this pane", 0)
+        end
+        id = rex.ui.pick{ title = "Close which agent?", items = items, confirm = "Close" }
+      end
       if id == nil then return end
       local rec = team.registry.get(id)
       if not rec or rec.parent ~= ctx.block_id then
         error("not an agent of this pane", 0)
       end
+      -- mark, close, and drop the record only when the pane is closed
+      team.registry.update(id, function(r) r.closing = os.time() end)
+      if not team.agents.is_gone(id) then
+        local ok, err = team.agents.close(id)
+        if not ok and not team.agents.absent(err) then
+          team.registry.update(id, function(r) r.closing = nil end)
+          error("could not close " .. rec.name .. ": " .. tostring(err), 0)
+        end
+      end
       team.registry.remove(id)
-      rex.call("block.close", { block_id = id, session_id = rec.session_id })
     end,
   }
 

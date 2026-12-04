@@ -1,12 +1,14 @@
 -- rexteam.templates: agent roles as Markdown files with front matter
 -- (name, description, command), the same shape herdr-core uses, kept in
--- rex-team's own folder. The body is the role's instructions.
+-- rex-team's own folder. The body is the role's instructions. In both,
+-- {{rex-team}} is replaced by the path of the rex-team command.
 local util = require("rexteam.util")
 
 local M = {}
 
 function M.dir()
-  return os.getenv("REX_TEAM_TEMPLATES") or (util.home() .. "/bin/rex/templates")
+  util.real_ok("templates_real", "REX_TEAM_TEMPLATES")
+  return util.not_herdr(os.getenv("REX_TEAM_TEMPLATES") or (util.root() .. "/templates"), "REX_TEAM_TEMPLATES")
 end
 
 function M.load(name)
@@ -17,6 +19,12 @@ function M.load(name)
   if not text then
     return nil, "no template named " .. name .. " (rex-team templates lists them)"
   end
+  text = text:gsub("\r\n", "\n")
+  -- {{rex-team}} stands for this copy's command, so a second checkout's
+  -- agents report through their own copy
+  text = text:gsub("{{rex%-team}}", function()
+    return util.command()
+  end)
   local fm, body = text:match("^%-%-%-\n(.-)\n%-%-%-\n?(.*)$")
   if not fm then
     return nil, "template " .. name .. " has no front matter"
@@ -24,7 +32,7 @@ function M.load(name)
   local t = { name = name, body = body }
   for line in fm:gmatch("[^\n]+") do
     local k, v = line:match("^([%w_]+):%s*(.*)$")
-    if k then
+    if k == "description" or k == "command" then
       t[k] = v
     end
   end
@@ -35,11 +43,27 @@ function M.load(name)
   if not argv then
     return nil, "template " .. name .. ": " .. err
   end
+  if #argv == 0 then
+    return nil, "template " .. name .. " has no command"
+  end
   t.argv = argv
   return t
 end
 
--- Replace the value after a flag, or add the flag when the command lacks it.
+-- Where the program is in a command: after a leading "env" and its VAR=value words.
+function M.program_index(argv)
+  local i = 1
+  if argv[1] == "env" then
+    i = 2
+    while argv[i] and argv[i]:match("^[%a_][%w_]*=") do
+      i = i + 1
+    end
+  end
+  return argv[i] and i or 1
+end
+
+-- Replace the value after a flag, or add the flag and its value right after
+-- the program when the command lacks it.
 function M.set_flag(argv, flag, value)
   for i = 1, #argv - 1 do
     if argv[i] == flag then
@@ -47,8 +71,9 @@ function M.set_flag(argv, flag, value)
       return argv
     end
   end
-  table.insert(argv, 2, value)
-  table.insert(argv, 2, flag)
+  local at = M.program_index(argv) + 1
+  table.insert(argv, at, value)
+  table.insert(argv, at, flag)
   return argv
 end
 

@@ -1,84 +1,363 @@
--- rex-team watcher: a long-running "rex do --all" script, started by spawn.
--- Notes a parent when its child is blocked, in error, or ends; closes a
--- parent's children when the parent's pane closes (unless --outlive-parent).
+-- rex-team watcher: a long-running "rex do --all" script, started by any
+-- rex-team command that finds none alive. It
+--   * notes a parent when its child is blocked, in error, ends or is closed;
+--   * types the messages that had to wait because their pane was at a prompt;
+--   * closes a closed parent's children (unless --outlive-parent);
+--   * sweeps the registry at start and every minute, so what happened while
+--     no watcher ran (a Rex restart, a crash) is still handled.
+-- One watcher per state folder: each writes its token to watch.owner, and a
+-- watcher that finds another token there does nothing more and leaves.
 package.path = rex.args.lib .. "/?.lua;" .. package.path
 
 local util = require("rexteam.util")
 local registry = require("rexteam.registry")
 local agents = require("rexteam.agents")
+local message = require("rexteam.message")
+local outbox = require("rexteam.outbox")
+local spawn = require("rexteam.spawn")
 
-local lock = util.state_dir() .. "/watch.lock"
-local last = {}   -- block_id -> last state noted, so a state is noted once
-local idle_since = nil
+agents.all_sessions = true
 
-local function note(rec, kind, text)
-  local parent = rec.parent
-  if not parent or agents.status(parent) == "gone" then
-    return
+local files = spawn.watch_files()
+local token = util.token()
+
+-- The watcher's state is one table, never plain locals: in Rex's Lua an
+-- error caught by pcall cuts the link between a running function's locals
+-- and the closures made before it (probed 4 Dec 2026).
+local S = {
+  active = false, -- true once this watcher is the one that stays
+  quit = false,
+  waiting = {}, -- panes that have queued messages
+  told = {}, -- pane -> the last reason logged for not typing its queued message
+  idle_since = nil,
+  ticks = 0,
+}
+
+-- level: "error" (something did not work) or "info" (what the watcher did).
+local function log(level, text)
+  local size = #(util.read_file(files.log) or "")
+  if size > 200000 then
+    os.rename(files.log, files.log .. ".1")
   end
-  local ok = agents.is_agent(parent)
-  if not ok then
-    return
-  end
-  local body = string.format('<rex-team note="%s" child="%s">\n%s\n</rex-team>', kind, rec.name, text)
-  agents.deliver(parent, body)
+  util.append_file(files.log, os.date("!%Y-%m-%dT%H:%M:%SZ ") .. level .. ": " .. text .. "\n")
 end
 
-rex.on("terminal.program_status_changed", function(ctx, ev)
-  local rec = ctx.block_id and registry.get(ctx.block_id)
-  if not rec or (ev.record and ev.record.id) then
+local function mine()
+  return util.read_file(files.owner) == token
+end
+
+-- A handler or timer never ends the watcher: its error is written to the
+-- log. A watcher that is not (or no longer) the owner handles nothing, so
+-- two watchers never type the same note.
+local function safely(name, fn)
+  return function(...)
+    if not S.active or not mine() then
+      return
+    end
+    local ok, err = pcall(fn, ...)
+    if not ok then
+      log("error", name .. ": " .. tostring(err))
+    end
+  end
+end
+
+-- Has the program in this pane been seen to report a state? (A child's
+-- record says so; a pane with no record of its own is not known to.)
+local function reported(block_id)
+  local rec = registry.get(block_id)
+  return rec ~= nil and rec.seen_status == true
+end
+
+local function flush()
+  local left, still = outbox.flush(function(e)
+    agents.learn(e.to, e.to_session)
+    local ok, why, code = agents.deliver(e.to, e.body, { require_status = e.require_status == true, reported = reported(e.to) })
+    if ok then
+      S.told[e.to] = nil
+    elseif outbox.GRACE[code] and S.told[e.to] ~= why then
+      S.told[e.to] = why
+      log("info", "queued " .. tostring(e.kind) .. " for " .. tostring(e.to_name) .. " not typed yet: " .. tostring(why))
+    end
+    return ok, why, code
+  end, function(e, why)
+    S.told[e.to] = nil
+    log("info", "gave up on a queued " .. tostring(e.kind) .. " for " .. tostring(e.to_name) .. " (written to undelivered.log): " .. tostring(why))
+  end)
+  S.waiting = still
+  return left
+end
+
+-- Type a note into the parent's pane, or queue it when the parent is at a
+-- prompt or still has queued messages (they keep their order).
+local function note(rec, kind, text)
+  if not rec.parent then
+    return
+  end
+  local body = message.note(kind, rec.name, text)
+  local ok, why, code
+  if S.waiting[rec.parent] or (outbox.pending() and outbox.has_for(rec.parent)) then
+    ok, why, code = nil, "earlier messages for it are still queued", "blocked"
+  else
+    ok, why, code = agents.deliver(rec.parent, body, { reported = reported(rec.parent) })
+  end
+  if ok then
+    return true
+  end
+  if code == "gone" then
+    return false -- nobody is left to tell
+  end
+  if not outbox.may_wait(code) then
+    -- a program that reports no state, or a failed Enter: not typed later
+    outbox.give_up({ to = rec.parent, to_name = rec.parent_name, from = "watcher", kind = "note", body = body }, why)
+    return false
+  end
+  local put, perr = outbox.put({
+    to = rec.parent, to_session = agents.session(rec.parent), to_name = rec.parent_name,
+    body = body, from = "watcher", kind = "note",
+  })
+  if put then
+    S.waiting[rec.parent] = true
+  else
+    log("error", "note " .. kind .. " for " .. tostring(rec.parent_name) .. " lost: " .. tostring(why) .. "; queue: " .. tostring(perr))
+  end
+  return false
+end
+
+local cmd = util.command()
+
+-- A sweep every minute (every SWEEP ticks of 5 s); REX_TEAM_SWEEP_S shortens it for tests.
+local SWEEP = math.max(1, math.floor((tonumber(os.getenv("REX_TEAM_SWEEP_S")) or 60) / 5))
+
+-- Each note is sent once. Rex runs this script's handlers and timers one at
+-- a time (probed 4 Dec 2026), so inside one watcher nothing overlaps. Two
+-- watchers can be alive for a moment, though, while one takes over from the
+-- other, and both may look at the same child: so "was it noted?" is asked
+-- and answered in one step on the record as it is on disk, and a note
+-- counts as new only when that record was written.
+local function first_time(block_id, mark)
+  local won = {}
+  local rec = registry.update(block_id, function(r)
+    if mark(r) == false then
+      return false
+    end
+    won.it = true
+  end)
+  return rec ~= nil and won.it == true
+end
+
+local function note_state(rec, state, srec)
+  local stamp = state .. "@" .. tostring(srec and srec.updated_at or "")
+  if not first_time(rec.block_id, function(r)
+    if r.noted == stamp then
+      return false
+    end
+    r.noted = stamp
+    r.seen_status = true
+  end) then
+    return
+  end
+  local why = (srec and srec.kind) and (" (" .. tostring(srec.kind):gsub("[^%w_]", "") .. ")") or ""
+  note(rec, state, rec.name .. " is " .. state .. why .. ". Look with: " .. cmd .. " read " .. rec.short_name .. " --lines 40")
+end
+
+local function note_ended(rec, code)
+  if not first_time(rec.block_id, function(r)
+    if r.ended_noted then
+      return false
+    end
+    r.ended_noted = true
+  end) then
+    return
+  end
+  note(rec, "ended", rec.name .. " ended (exit " .. tostring(code) .. "). Its pane is kept: " .. cmd .. " read " .. rec.short_name .. ", then " .. cmd .. " kill " .. rec.short_name)
+end
+
+-- The pane of 'rec' is closed: drop the record and tell its parent, unless
+-- the close was asked for. Whoever removes the record sends the note, so it
+-- is sent once.
+local function closed(rec)
+  local now = registry.get(rec.block_id)
+  if not now then
+    return
+  end
+  if registry.remove(rec.block_id) and not now.closing then
+    note(now, "closed", now.name .. "'s pane was closed.")
+  end
+end
+
+-- Children end with their parent. The record is marked first and removed
+-- only when Rex confirms the pane is closed; a failed close is tried again
+-- at the next sweep.
+local function close_children_of(parent_id, fresh)
+  if not fresh then
+    registry.refresh() -- a child may have been started since the last look
+  end
+  for _, child in ipairs(registry.children(parent_id)) do
+    if not child.outlive_parent then
+      local rec = registry.update(child.block_id, function(r)
+        if r.parent ~= parent_id then
+          return false -- adopted meanwhile: it stays
+        end
+        r.closing = os.time()
+      end)
+      if rec and rec.parent == parent_id then
+        local ok, err = agents.close(child.block_id)
+        if not ok and not agents.absent(err) then
+          log("error", "could not close " .. child.name .. " after its parent closed: " .. tostring(err))
+        end
+      end
+    end
+  end
+end
+
+-- What happened while nobody listened: closed panes, blocked or ended
+-- children, parents that are gone.
+local function sweep()
+  registry.refresh()
+  local parents_gone = {}
+  for _, rec in ipairs(registry.all()) do
+    if agents.is_gone(rec.block_id) then
+      closed(rec)
+    else
+      local state, srec = agents.status(rec.block_id)
+      if state == "blocked" or state == "error" then
+        note_state(rec, state, srec)
+      end
+      local proc = agents.process(rec.block_id)
+      if proc and type(proc.last_exit) == "table" then
+        note_ended(rec, proc.last_exit.exit_code)
+      end
+      if not rec.outlive_parent and parents_gone[rec.parent] == nil then
+        parents_gone[rec.parent] = agents.is_gone(rec.parent)
+      end
+    end
+  end
+  for parent, gone in pairs(parents_gone) do
+    if gone then
+      close_children_of(parent, true)
+    end
+  end
+  flush() -- the outbox is listed at every sweep, whatever its marker says
+end
+
+rex.on("terminal.program_status_changed", safely("status", function(ctx, ev)
+  local id = ctx.block_id
+  if not id or (ev.record and ev.record.id) then
     return
   end
   local state = ev.record and ev.record.state
-  if not state or state == last[ctx.block_id] then
+  if S.waiting[id] and state ~= "blocked" then
+    flush() -- a pane with queued messages left its prompt, or reported for the first time
+  end
+  local rec = registry.get(id)
+  if not rec or not state then
     return
   end
-  last[ctx.block_id] = state
   if state == "blocked" or state == "error" then
-    local why = ev.record.kind and (" (" .. tostring(ev.record.kind):gsub("[^%w_]", "") .. ")") or ""
-    note(rec, state, rec.name .. " is " .. state .. why .. ". Look with: ~/bin/rex/rex-team read " .. rec.short_name .. " --lines 40")
+    note_state(rec, state, ev.record)
+  elseif not rec.seen_status then
+    registry.update(id, function(r)
+      r.seen_status = true
+    end)
   end
-end)
+end))
 
-rex.on("terminal.child_exited", function(ctx, ev)
+rex.on("terminal.child_exited", safely("exited", function(ctx, ev)
   local rec = ctx.block_id and registry.get(ctx.block_id)
   if rec then
-    last[ctx.block_id] = "ended"
-    note(rec, "ended", rec.name .. " ended (exit " .. tostring(ev.exit_code) .. "). Read it with: ~/bin/rex/rex-team read " .. rec.short_name)
+    note_ended(rec, ev.exit_code)
   end
-end)
+end))
 
-rex.on("block_closed", function(ctx, ev)
+rex.on("block_closed", safely("closed", function(ctx, ev)
   local id = ev.block_id
   if not id then
     return
   end
+  agents.learn(id, ctx.session_id)
   local rec = registry.get(id)
   if rec then
-    if last[id] ~= "ended" then
-      note(rec, "closed", rec.name .. "'s pane was closed.")
-    end
-    registry.remove(id)
+    closed(rec)
   end
-  -- Children end with their parent.
-  for _, child in ipairs(registry.children(id)) do
-    if not child.outlive_parent then
-      registry.remove(child.block_id)
-      rex.call("block.close", { block_id = child.block_id, session_id = child.session_id })
+  close_children_of(id)
+end))
+
+local function leave(why)
+  log("info", "watcher " .. token .. " leaves: " .. why)
+  if mine() then
+    os.remove(files.owner)
+    os.remove(files.beat)
+    os.remove(files.pid)
+  end
+  rex.stop(0)
+end
+
+-- Start: end a watcher left by rex-team 0.3.0 (it kept its pid in
+-- watch.lock/pid and would type every note a second time), then claim the
+-- state folder.
+util.ensure_dir(util.state_dir())
+do
+  local old = util.state_dir() .. "/watch.lock"
+  local pid = (util.read_file(old .. "/pid") or ""):match("^%s*(%d+)%s*$")
+  if pid then
+    local r = rex.exec({ "ps", "-o", "command=", "-p", pid })
+    if r and r.ok and r.stdout:find("watch.lua", 1, true) then
+      rex.exec({ "kill", pid })
+      log("info", "ended the rex-team 0.3.0 watcher (pid " .. pid .. ")")
     end
+    os.remove(old .. "/pid")
+    os.remove(old)
+  end
+end
+util.write_file(files.owner, token)
+util.write_file(files.beat, tostring(os.time()))
+
+-- Several watchers may have started at the same moment: the last one to
+-- write watch.owner stays, the others see a foreign token and leave.
+rex.after(1, function()
+  if not mine() then
+    rex.stop(0) -- another watcher started at the same moment and stays
+  end
+  S.active = true
+  -- only the watcher that stays writes its pid (for the operator and the tests; nothing trusts it)
+  local r = rex.exec({ "sh", "-c", "echo $PPID" })
+  local pid = r and r.ok and (r.stdout:match("%d+") or "") or ""
+  util.write_file(files.pid, pid)
+  log("info", "watcher " .. token .. " started (pid " .. pid .. ")")
+  local ok, err = pcall(sweep)
+  if not ok then
+    log("error", "first sweep: " .. tostring(err))
   end
 end)
 
--- Leave when no agent has been registered for ten minutes.
-rex.every(60, function()
-  if #registry.all() > 0 then
-    idle_since = nil
+rex.every(5, function()
+  if not S.active then
     return
   end
-  idle_since = idle_since or os.time()
-  if os.time() - idle_since >= 600 then
-    os.remove(lock .. "/pid")
-    os.remove(lock)
-    rex.stop(0)
+  if S.quit then
+    leave("nothing registered or queued for ten minutes")
+  elseif not mine() then
+    leave("another watcher took over")
+  end
+  S.ticks = S.ticks + 1
+  util.write_file(files.beat, tostring(os.time()))
+  local ok, err = pcall(function()
+    if S.ticks % SWEEP == 0 then
+      sweep()
+    elseif outbox.pending() then
+      flush()
+    end
+    -- Leave when nothing has been registered or queued for ten minutes.
+    if registry.count() > 0 or outbox.pending() then
+      S.idle_since = nil
+    else
+      S.idle_since = S.idle_since or os.time()
+      if os.time() - S.idle_since >= 600 then
+        S.quit = true
+      end
+    end
+  end)
+  if not ok then
+    log("error", "tick: " .. tostring(err))
   end
 end)

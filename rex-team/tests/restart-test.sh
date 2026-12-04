@@ -8,7 +8,7 @@
 #                 RUN IT FROM macOS Terminal.app, NOT inside Rex: stopping the
 #                 server ends every program in every Rex pane.
 #  Author       : Sergio Farfan
-#  Version      : 1.0.1
+#  Version      : 1.0.2
 #  Created      : 2026-12-03
 # ==============================================================================
 # Usage: restart-test.sh [OUT_DIR]   (default: ./restart-<time>)
@@ -19,7 +19,7 @@ REX=$(command -v rex || true)
 [ -x "$REX" ] || { echo "Cannot find the rex CLI (looked on PATH and at $REX)" >&2; exit 2; }
 rex() { "$REX" "$@"; }
 OUT=${1:-./restart-$(date +%Y%m%d-%H%M%S)}; mkdir -p "$OUT"
-REG=~/.local/state/rex-team/agents
+REG=${REX_TEAM_STATE:-$HOME/.local/state/rex-team}/agents
 if [ -n "${REX_BLOCK:-}" ]; then echo "Refusing: this shell runs inside Rex (REX_BLOCK is set). Use Terminal.app." >&2; exit 2; fi
 snap() { # $1 = before | after
   local d="$OUT/$1"; mkdir -p "$d/registry"
