@@ -136,12 +136,15 @@ local SWEEP = math.max(1, math.floor((tonumber(os.getenv("REX_TEAM_SWEEP_S")) or
 -- counts as new only when that record was written.
 local function first_time(block_id, mark)
   local won = {}
-  local rec = registry.update(block_id, function(r)
+  local rec, err = registry.update(block_id, function(r)
     if mark(r) == false then
       return false
     end
     won.it = true
   end)
+  if not rec and err then
+    log("error", "a note about " .. util.short(block_id) .. " was not sent: its record could not be written (" .. tostring(err) .. ")")
+  end
   return rec ~= nil and won.it == true
 end
 

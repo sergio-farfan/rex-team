@@ -117,7 +117,10 @@ if ok_team then
         error("not an agent of this pane", 0)
       end
       -- mark, close, and drop the record only when the pane is closed
-      team.registry.update(id, function(r) r.closing = os.time() end)
+      local marked = team.registry.update(id, function(r) r.closing = os.time() end)
+      if not marked and not team.agents.is_gone(id) then
+        error("could not mark " .. rec.name .. " as closing, so nothing was closed", 0)
+      end
       if not team.agents.is_gone(id) then
         local ok, err = team.agents.close(id)
         if not ok and not team.agents.absent(err) then

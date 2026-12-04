@@ -15,8 +15,9 @@ local B = "block:bbbbbbbb-0000-4000-8000-000000000002"
 local C = "block:cccccccc-0000-4000-8000-000000000003"
 
 return function(t)
-  rex.exec({ "rm", "-rf", outbox.dir(), outbox.undelivered_path(), util.state_dir() .. "/outbox.pending" })
+  rex.exec({ "rm", "-rf", outbox.dir(), outbox.undelivered_path(), util.state_dir() .. "/outbox.pending", util.state_dir() .. "/outbox.flushing" })
   t.eq(outbox.pending(), false, "nothing pending at the start")
+  t.eq(outbox.busy(), false, "and no flush running")
   t.eq(outbox.has_for(A), false, "nothing queued for A")
   t.eq(outbox.undelivered_count(), 0, "nothing undelivered")
 
@@ -90,7 +91,7 @@ return function(t)
   t.eq(left, 1, "only the one whose pane became unreadable just now still waits")
   t.eq(waiting, { [C] = true }, "for C")
   t.eq(outbox.undelivered_count(), 4, "the other two are given up")
-  -- the same entry two minutes and a bit into "no agent there": given up
+  -- the same entry now shows "no agent there": it is waited for (its two minutes start with this answer)
   left = outbox.flush(function()
     return nil, "it is running zsh, not an agent", "not_agent"
   end)
@@ -108,12 +109,16 @@ return function(t)
 
   -- a message queued while a flush runs is not left behind without a marker
   outbox.put({ to = A, to_name = "a", body = "first", from = "x", kind = "message" })
+  local during = {}
   left = outbox.flush(function(e)
     if e.body == "first" then
+      during.pending, during.busy = outbox.pending(), outbox.busy()
       outbox.put({ to = B, to_name = "b", body = "queued-meanwhile", from = "x", kind = "message" })
     end
     return true
   end)
+  t.eq(during.pending, false, "the marker is off while a flush runs")
+  t.eq(during.busy, true, "but a sender still learns that entries may be queued")
   t.eq(outbox.pending(), true, "the marker is set although the flush itself left nothing")
   calls = {}
   left = outbox.flush(function(e)
@@ -179,5 +184,5 @@ return function(t)
   end
   t.eq(calls, want, "twenty messages put in a row come out in the same order")
 
-  rex.exec({ "rm", "-rf", outbox.dir(), outbox.undelivered_path(), util.state_dir() .. "/outbox.pending" })
+  rex.exec({ "rm", "-rf", outbox.dir(), outbox.undelivered_path(), util.state_dir() .. "/outbox.pending", util.state_dir() .. "/outbox.flushing" })
 end

@@ -89,7 +89,8 @@ Other spawn options: `--here` (split this pane instead of the agents tab),
 
 Pane ids survive; Claude children come back in their conversation when Rex
 has a trusted resume record for them (`spawn` warns when it has none; `ls
---json` shows `resumable`); plain `cmd` children come back as a shell and
+--json` shows `resumable` as it was at launch, so a child that was at a
+dialog then still reads false); plain `cmd` children come back as a shell and
 count as exited. The watcher starts again with the next rex-team command. If
 this session was resumed in a different pane, run `$R adopt` to list the old
 parent pane and `$R adopt <old pane>` to take over its children. Adopt

@@ -597,7 +597,7 @@ function commands.send()
   -- has the target's program been seen to report a state? (its own record says so)
   local trec = registry.get(target.block_id)
   local reported = trec ~= nil and trec.seen_status == true
-  if outbox.pending() and outbox.has_for(target.block_id) then
+  if outbox.busy() and outbox.has_for(target.block_id) then
     -- earlier messages for this pane are still queued: this one goes behind them
     ok, reason, code = nil, "earlier messages for it are still queued", "blocked"
   else
@@ -715,7 +715,12 @@ local function close_child(rec)
     if merr then
       return nil, "its record could not be marked, so nothing was closed (" .. tostring(merr) .. ")"
     end
-    return true -- its record is gone: the watcher saw the pane close meanwhile
+    -- No record any more. Either the watcher saw the pane close meanwhile,
+    -- or the record can no longer be read: only Rex can say which.
+    if agents.is_gone(rec.block_id) then
+      return true
+    end
+    return nil, "its record could not be read any more, so nothing was closed (rex-team ls says what is wrong with it)"
   end
   if not agents.is_gone(rec.block_id) then
     local ok, err = agents.close(rec.block_id)

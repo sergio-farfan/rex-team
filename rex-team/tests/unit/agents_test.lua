@@ -67,8 +67,6 @@ return function(t)
     local nops, whyps = agents.verify_caller(rex.block_id, "1,2,3", false)
     t.eq(nops, false, "verify_caller refuses when the process list could not be read")
     t.ok(tostring(whyps):find("process list", 1, true) ~= nil, "and names that, not the pane")
-    -- the typing gate on this pane's own program: never reached past the
-    -- checks here (the body is not typed: the pane is not an agent in this run, or reports a state)
   else
     print("SKIP agents_test: not in a Rex pane, the checks on this pane were not run")
   end

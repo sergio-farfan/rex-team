@@ -29,6 +29,12 @@ local function marker()
   return util.state_dir() .. "/outbox.pending"
 end
 
+-- Set while a flush runs: the pending marker is off for that time (see
+-- flush), and a sender must still learn that entries may be queued.
+local function flushing()
+  return util.state_dir() .. "/outbox.flushing"
+end
+
 function M.undelivered_path()
   return util.state_dir() .. "/undelivered.log"
 end
@@ -63,6 +69,15 @@ end
 -- Cheap check (no process started): has anything been queued?
 function M.pending()
   return util.exists(marker())
+end
+
+-- May entries be queued right now? True also while a flush is typing them.
+-- A sender asks this before it types straight into a pane, so that it does
+-- not get ahead of the queue. (A watcher that died in a flush leaves the
+-- flushing marker behind; the next flush removes it, and until then a send
+-- only pays one more look at the folder.)
+function M.busy()
+  return util.exists(marker()) or util.exists(flushing())
 end
 
 local function entries()
@@ -130,6 +145,7 @@ end
 function M.flush(deliver, gave_up)
   -- The marker goes before the folder is listed: a message queued while
   -- this runs sets it again, so it is never left behind with no marker.
+  util.write_file(flushing(), tostring(os.time()))
   os.remove(marker())
   local waiting, left = {}, 0
   local function keep(e)
@@ -184,6 +200,7 @@ function M.flush(deliver, gave_up)
   if left > 0 then
     util.write_file(marker(), tostring(os.time()))
   end
+  os.remove(flushing())
   return left, waiting
 end
 

@@ -163,8 +163,11 @@ function M.append_file(path, s)
   if not f then
     return nil, err
   end
-  f:write(s)
-  f:close()
+  local wrote, werr = f:write(s)
+  local closed, cerr = f:close()
+  if not wrote or not closed then
+    return nil, tostring(werr or cerr)
+  end
   return true
 end
 

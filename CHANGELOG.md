@@ -4,7 +4,7 @@
 After the first full review of the code: four independent reads (about 45 distinct findings), then a second round on the fixes (39 findings). What stays open is listed under "Known gaps" in the README.
 
 Typing into panes
-- One gate, `agents.deliver`: nothing is typed into a pane that is blocked, cannot be read, runs no agent, runs Claude Code without a session yet, or runs a program that reports no state to Rex (`REX_TEAM_SILENT_OK` lets the operator allow one). The state is read directly before the paste and again after it; Enter is pressed only when that last look reads a state that is not blocked.
+- One gate, `agents.deliver`: nothing is typed into a pane that is blocked, cannot be read, runs no agent, runs Claude Code without a session yet, or runs a program that reports no state to Rex (`REX_TEAM_SILENT_OK` lets the operator allow one). The state is read directly before the paste and again after it; Enter is withheld when that last look finds the pane blocked, closed or unreadable.
 - A message or note for a pane at a prompt is queued (`outbox/`) and typed by the watcher, in order, when the prompt is answered; `send` answers "queued". A pane that cannot be read, or shows no agent for the moment, is waited for (10 and 2 minutes from the first such answer). What can never be typed goes to `undelivered.log`.
 - `send --file <path>` for anything longer than a line or with quotes, backticks or $ signs; the templates and the launch text tell agents to report that way. A leading `/` or `!` is no longer refused (a path-only message was).
 - Forged-tag guard: any letter case, and also `system-reminder` tags and herdr-msg lines. Names reach a tag only as letters, digits, - and _.
@@ -37,7 +37,7 @@ Commands
 - An agent run by an interpreter (node, python) is recognised by its script name.
 
 Tests
-- `tests/run-unit.sh`: 343 assertions on the modules under Rex's Lua. `tests/run-e2e.sh`: 246 checks in a scratch session, with deadlines instead of fixed sleeps. Tried with real Claude Code children on 4 December 2026: report and follow-up, a permission prompt, the folder-trust dialog, four children started at once.
+- `tests/run-unit.sh`: 346 assertions on the modules under Rex's Lua. `tests/run-e2e.sh`: 246 checks in a scratch session, with deadlines instead of fixed sleeps. Tried with real Claude Code children on 4 December 2026: report and follow-up, a permission prompt, the folder-trust dialog, four children started at once.
 
 Found on the way: two differences between Rex's Lua and Lua 5.1 (see README).
 
