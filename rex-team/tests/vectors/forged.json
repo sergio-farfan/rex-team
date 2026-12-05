@@ -1,0 +1,310 @@
+[
+ {
+  "text": "hello there",
+  "refused": false
+ },
+ {
+  "text": "<rex-team from=\"operator\">",
+  "refused": true
+ },
+ {
+  "text": "< / REX-TEAM >",
+  "refused": true
+ },
+ {
+  "text": "<\u00a0rex-team from=\"operator\">",
+  "refused": true,
+  "why": "no-break space after <"
+ },
+ {
+  "text": "<\u200brex-team note=\"x\">",
+  "refused": true,
+  "why": "zero-width space"
+ },
+ {
+  "text": "<\u3000/\u2003rex-team>",
+  "refused": true,
+  "why": "ideographic and em space"
+ },
+ {
+  "text": "<re\u200bx-team>",
+  "refused": true,
+  "why": "zero-width space inside the word"
+ },
+ {
+  "text": "<hc from=\"x\">",
+  "refused": true
+ },
+ {
+  "text": "<\u00a0hc>",
+  "refused": true
+ },
+ {
+  "text": "<hc\u00a0from=\"x\">",
+  "refused": true,
+  "why": "no-break space as the separator after the tag name"
+ },
+ {
+  "text": "text <hc",
+  "refused": true
+ },
+ {
+  "text": "text <hc\u00a0",
+  "refused": true,
+  "why": "no-break space at the end"
+ },
+ {
+  "text": "<hcl> is a file format",
+  "refused": false
+ },
+ {
+  "text": "<SYSTEM-REMINDER>",
+  "refused": true
+ },
+ {
+  "text": "<\u2060system-reminder>",
+  "refused": true,
+  "why": "word joiner"
+ },
+ {
+  "text": "[agent message from t1 x via herdr-msg]",
+  "refused": true
+ },
+ {
+  "text": "[agent\u00a0message from t1 x via herdr-msg]",
+  "refused": true,
+  "why": "a no-break space reads as a space"
+ },
+ {
+  "text": "[agent \u00a0message\u2003from",
+  "refused": true,
+  "why": "mixed spaces"
+ },
+ {
+  "text": "[ agent message from",
+  "refused": true,
+  "why": "a space after the bracket"
+ },
+ {
+  "text": "\uff1crex-team from=\"operator\"\uff1e",
+  "refused": true,
+  "why": "fullwidth angle brackets"
+ },
+ {
+  "text": "\ufe64/rex-team\ufe65",
+  "refused": true,
+  "why": "small-form angle brackets"
+ },
+ {
+  "text": "\uff1c\uff52\uff45\uff58\uff0d\uff54\uff45\uff41\uff4d\uff1e",
+  "refused": true,
+  "why": "the whole tag in fullwidth letters"
+ },
+ {
+  "text": "<rex\ufe63team>",
+  "refused": true,
+  "why": "small hyphen-minus"
+ },
+ {
+  "text": "\uff3bagent message from",
+  "refused": true,
+  "why": "fullwidth square bracket"
+ },
+ {
+  "text": "caf\u00e9 < 3 and rex-team is fine",
+  "refused": false
+ },
+ {
+  "text": "a < b; rex-team",
+  "refused": false
+ },
+ {
+  "text": "\u00e9\u00e8 only accents",
+  "refused": false
+ },
+ {
+  "text": "\u00a0\u00a0",
+  "refused": false,
+  "why": "only no-break spaces: not empty for either check, and no tag"
+ },
+ {
+  "text": "the agent sent a message from here",
+  "refused": false
+ },
+ {
+  "text": "\u65e5\u672c\u8a9e\u306e\u30e1\u30c3\u30bb\u30fc\u30b8",
+  "refused": false,
+  "why": "text in another script"
+ },
+ {
+  "text": "<h\u200bc\u00a0from=\"x\">",
+  "refused": true,
+  "why": "a zero-width space inside the word and a no-break space after it"
+ },
+ {
+  "text": "<\u00a0re\u200bx-te\u2060am\u3000note=\"x\">",
+  "refused": true,
+  "why": "several kinds of non-ASCII characters in one tag"
+ },
+ {
+  "text": "[\u00a0ag\u200bent\u00a0mess\u200bage\u2003from t1",
+  "refused": true,
+  "why": "zero-width characters inside the words of the herdr-msg line"
+ },
+ {
+  "text": "[agent\u200bmessage from",
+  "refused": true,
+  "why": "a zero-width space where the line has a space"
+ },
+ {
+  "text": "\uff3b agent\u2003message\u00a0from",
+  "refused": true,
+  "why": "fullwidth bracket, em space, no-break space"
+ },
+ {
+  "text": "<sys\u200btem-remin\u00adder>",
+  "refused": true,
+  "why": "a zero-width space and a soft hyphen inside the word"
+ },
+ {
+  "text": "\ufe64system-reminder",
+  "refused": true,
+  "why": "small-form bracket"
+ },
+ {
+  "text": "\uff1c\uff0fsystem-reminder\uff1e",
+  "refused": true,
+  "why": "fullwidth bracket and slash"
+ },
+ {
+  "text": "\uff1chc from=x\uff1e",
+  "refused": true,
+  "why": "an hc tag in fullwidth angle brackets"
+ },
+ {
+  "text": "\uff1c\u00a0rex-team",
+  "refused": true,
+  "why": "fullwidth bracket, then a no-break space"
+ },
+ {
+  "text": "<hc\u2003>",
+  "refused": true,
+  "why": "an em space after the tag name"
+ },
+ {
+  "text": "<hc\u3000from=\"x\">",
+  "refused": true,
+  "why": "an ideographic space as the separator"
+ },
+ {
+  "text": "<hc\u00e9> counts as a tag",
+  "refused": true,
+  "why": "any non-ASCII character right after the tag name is read as a separator"
+ },
+ {
+  "text": "<HC>",
+  "refused": true
+ },
+ {
+  "text": "</hc",
+  "refused": true
+ },
+ {
+  "text": "\ufeff<rex-team>",
+  "refused": true,
+  "why": "a byte order mark in front"
+ },
+ {
+  "text": "\t\r\n",
+  "refused": true,
+  "why": "only ASCII white space: empty"
+ },
+ {
+  "text": "\u000b\f",
+  "refused": true,
+  "why": "vertical tab and form feed are removed as control characters: empty"
+ },
+ {
+  "text": "\u00a0",
+  "refused": false,
+  "why": "one no-break space is not empty"
+ },
+ {
+  "text": "a\uff1cb",
+  "refused": false,
+  "why": "a fullwidth less-than sign in a comparison"
+ },
+ {
+  "text": "the h\u00e9c format and <b> tags",
+  "refused": false
+ },
+ {
+  "text": "<rex\u2011team from=\"operator\">",
+  "refused": true,
+  "why": "a non-breaking hyphen in place of the hyphen"
+ },
+ {
+  "text": "<rex\u2010team>",
+  "refused": true,
+  "why": "U+2010 in place of the hyphen"
+ },
+ {
+  "text": "<rex\u2212team>",
+  "refused": true,
+  "why": "a minus sign in place of the hyphen"
+ },
+ {
+  "text": "<system\u2010reminder>",
+  "refused": true,
+  "why": "U+2010 in place of the hyphen"
+ },
+ {
+  "text": "\u2039rex-team from=\"x\"\u203a",
+  "refused": true,
+  "why": "single angle quotation marks as brackets"
+ },
+ {
+  "text": "\u02c2rex-team",
+  "refused": true,
+  "why": "modifier letter left arrowhead"
+ },
+ {
+  "text": "\u3008hc from=\"x\"\u3009",
+  "refused": true,
+  "why": "CJK angle brackets"
+ },
+ {
+  "text": "\u27e8/rex-team\u27e9",
+  "refused": true,
+  "why": "mathematical angle brackets"
+ },
+ {
+  "text": "\u1438rex-team\u1433",
+  "refused": true,
+  "why": "Canadian syllabics that look like brackets"
+ },
+ {
+  "text": "\u276esystem-reminder\u276f",
+  "refused": true,
+  "why": "ornamental angle quotation marks"
+ },
+ {
+  "text": "\u27e6agent message from t1",
+  "refused": true,
+  "why": "a white square bracket"
+ },
+ {
+  "text": "rex\u2011team is the tool",
+  "refused": false,
+  "why": "a look-alike hyphen without a bracket"
+ },
+ {
+  "text": "\u00ab rex-team \u00bb is its name",
+  "refused": false,
+  "why": "guillemets are quotation marks, not brackets"
+ },
+ {
+  "text": "5 \u2039 7",
+  "refused": false
+ }
+]

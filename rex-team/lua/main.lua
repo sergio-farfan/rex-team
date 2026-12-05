@@ -9,6 +9,8 @@ local agents = require("rexteam.agents")
 local templates = require("rexteam.templates")
 local message = require("rexteam.message")
 local outbox = require("rexteam.outbox")
+local inbox = require("rexteam.inbox")
+local post = require("rexteam.post")
 local spawn = require("rexteam.spawn")
 
 local argv = rex.args.argv or {}
@@ -253,6 +255,13 @@ function commands.version()
   return out({ version = util.VERSION })
 end
 
+-- hooks [--rearm]: the Claude Code hook entries that give a session the
+-- inbox, as JSON for a settings file (rex-team children get them per launch).
+function commands.hooks()
+  local opts = parse({ rearm = "switch" })
+  print(rex.json.encode(spawn.hook_settings(opts.rearm == true), { indent = true }))
+end
+
 function commands.templates()
   parse({})
   local list = templates.list()
@@ -327,11 +336,21 @@ function commands.adopt()
       return false, "its pane cannot be read (" .. tostring(err):sub(1, 80) .. ")"
     end
     if state ~= "gone" then
-      local is_agent, prog, perr = agents.is_agent(g.parent)
-      if perr then
-        return false, "what runs in its pane cannot be read (" .. tostring(perr):sub(1, 80) .. ")"
+      local is_agent, prog, perr, proc = agents.is_agent(g.parent)
+      if perr or type(proc) ~= "table" or type(proc.foreground) ~= "table" then
+        return false, "what runs in its pane cannot be read (" .. tostring(perr or "Rex names no foreground program"):sub(1, 80) .. ")"
       elseif is_agent then
         return false, "it still runs an agent (" .. tostring(prog) .. ")"
+      end
+      -- an agent that has handed the terminal to a tool is still there
+      local above = agents.agent_above(proc)
+      if above then
+        return false, "it still runs an agent (" .. above .. ", with " .. tostring(prog) .. " in front)"
+      end
+      -- Rex leaves that list out when it is longer than 16 or one of its
+      -- processes has exited: then an agent among them cannot be ruled out
+      if agents.parents_unknown(proc) then
+        return false, "the programs above its foreground program (" .. tostring(prog) .. ") cannot be listed, so an agent among them cannot be ruled out"
       end
     elseif not agents.is_gone(g.parent) then
       return false, "its pane could not be confirmed closed"
@@ -412,11 +431,39 @@ function commands.adopt()
   return out({ adopted = moved, from = g.parent })
 end
 
-local function trouble()
+-- The inbox hook's sweep (hooks/inbox_hook.py, loaded by a python3 of its
+-- own, not started as a hook): what the inbox folders still hold for Claude
+-- Code processes that have ended is written to undelivered.log and removed.
+-- Run by ls once the caller is known to be in its pane and its options are
+-- read. Returns how many were written down and how many set-aside files
+-- lie in the inbox folders; 0, 0 when it cannot run.
+local function sweep_inbox()
+  local hook = util.root() .. "/hooks/inbox_hook.py"
+  local state = util.state_dir()
+  if state:sub(1, 1) ~= "/" or not util.exists(hook) then
+    return 0, 0
+  end
+  local r = rex.exec({ "python3", "-I", "-B", "-c",
+    'import runpy, sys\ntry:\n    n, b = runpy.run_path(sys.argv[1], run_name="rexteam_sweep")["sweep"](sys.argv[2])\nexcept BaseException:\n    n, b = 0, 0\nprint(int(n), int(b))',
+    hook, state })
+  local n, b
+  if r and r.ok then
+    n, b = tostring(r.stdout):match("^(%d+) (%d+)")
+  end
+  return tonumber(n) or 0, tonumber(b) or 0
+end
+
+local function trouble(swept, bad_inbox)
   for key, why in pairs(registry.damaged) do
     util.warn("the record " .. registry.dir() .. "/" .. key .. ".json is not used: " .. why)
   end
-  local n = outbox.undelivered_count()
+  local bad = (tonumber(rex.args.bad_files) or 0) + (bad_inbox or 0)
+  if bad > 0 then
+    util.warn(bad .. " damaged file(s) were set aside under " .. util.state_dir() .. " (inbox/*/*.bad, outbox/*.bad): look at them, then delete them")
+  end
+  -- the sweep has already added its lines to the log, so its count only
+  -- matters when the log cannot be read
+  local n = math.max(outbox.undelivered_count(), swept or 0)
   if n > 0 then
     util.warn(n .. " message(s) could never be delivered: see " .. outbox.undelivered_path() .. " (delete the file once read)")
   end
@@ -425,14 +472,46 @@ end
 function commands.ls()
   local opts = parse({ all = "switch" })
   need_me()
+  -- only now, with the options read and the caller in its pane: what the
+  -- inbox folders still hold for Claude Code processes that have ended is
+  -- written down; trouble() below reports it with the other counts
+  local swept, bad_inbox = sweep_inbox()
   local rows = {}
   local list = opts.all and registry.all() or prune(registry.children(me))
   for _, rec in ipairs(list) do
     local eff, raw = effective(rec)
+    -- A child that was at a dialog when it was started had no resume record
+    -- then. Once it is past the dialog, its own parent looks again.
+    local later = rec.resume_note == "at a prompt" or rec.resume_note == "the launch queue was lost" or rec.resume_note == "none"
+    if rec.parent == me and later and (eff == "working" or eff == "stopped") then
+      local found, same = spawn.resume_record(rec.block_id, rec.program)
+      if found then
+        rec = registry.update(rec.block_id, function(r)
+          r.resumable = same and found.trusted == true
+          r.resume_note = (not same and ("for another program (" .. tostring(found.program) .. ")")) or (found.trusted ~= true and "untrusted") or nil
+        end) or rec
+      end
+    end
     rows[#rows + 1] = { name = rec.name, block_id = rec.block_id, state = eff, status = raw, kind = rec.kind, parent = rec.parent_name, started_at = rec.started_at, resumable = rec.resumable }
+    if rec.kind ~= "cmd" and eff ~= "gone" then
+      -- How a message reaches it now: "inbox" when its Claude Code session
+      -- has registered the hook (it is then never typed into), and "waiter"
+      -- says whether that hook can take a message this moment; else "typed".
+      local agent, prog, _, proc = agents.is_agent(rec.block_id)
+      local reg, unreadable
+      if agent and prog == "claude" then
+        reg, unreadable = inbox.live(rec.block_id, proc)
+      end
+      if reg or unreadable then
+        rows[#rows].delivery = "inbox"
+        rows[#rows].waiter = reg ~= nil and inbox.beating(rec.block_id, reg)
+      else
+        rows[#rows].delivery = "typed"
+      end
+    end
     say(line(rec, eff, raw) .. (opts.all and ("  parent " .. tostring(rec.parent_name)) or ""))
   end
-  trouble()
+  trouble(swept, bad_inbox)
   return out(rows, true)
 end
 
@@ -519,7 +598,14 @@ function commands.send()
   local text
   if file then
     local path = util.not_herdr(abs(file), "--file")
-    text = util.read_file(path) or util.fail("cannot read " .. path)
+    -- the wrapper has followed links and looked at where the path really
+    -- leads; what is read is that place, not the path as written
+    local real = rex.args.file_real
+    if rex.args.file_arg ~= file or type(real) ~= "string" or real == "" then
+      util.fail("the --file path could not be checked for links, so it was not read (" .. path .. ")")
+    end
+    util.not_herdr(real, "--file (through a link)")
+    text = util.read_file(real) or util.fail("cannot read " .. path)
   else
     text = table.concat(rest, " ")
   end
@@ -544,21 +630,34 @@ function commands.send()
       found[#found + 1] = { what = "a child", rec = child }
     end
     if myrec then
-      local sibs = {}
+      -- Only siblings named as peers can be meant: one that is no peer
+      -- never makes a word ambiguous, it only gets a plainer refusal.
+      local peers, others = {}, {}
       for _, s in ipairs(registry.children(myrec.parent)) do
         if s.block_id ~= me then
-          sibs[#sibs + 1] = s
+          local is_peer = util.contains(myrec.peers, s.short_name) or util.contains(s.peers, myrec.short_name)
+          local list = is_peer and peers or others
+          list[#list + 1] = s
         end
       end
-      local sib, why, hits = registry.match(sibs, to)
-      if not sib and why ~= "ambiguous" then
-        sib, why, hits = registry.match(sibs, myrec.parent_name .. "-" .. to)
+      local function among(list)
+        local sib, why, hits = registry.match(list, to)
+        if not sib and why ~= "ambiguous" then
+          sib, why, hits = registry.match(list, myrec.parent_name .. "-" .. to)
+        end
+        return sib, why, hits
       end
+      local sib, why, hits = among(peers)
       if why == "ambiguous" then
         ambiguous(to, hits)
       end
       if sib then
-        found[#found + 1] = { what = "a sibling", rec = sib, sibling = true }
+        found[#found + 1] = { what = "a peer", rec = sib, sibling = true }
+      elseif #found == 0 then
+        local other, owhy = among(others)
+        if other or owhy == "ambiguous" then
+          util.fail("refused: " .. (other and other.name or to) .. " is a sibling but not a peer (the parent names peers with spawn --peers)")
+        end
       end
     end
   end
@@ -591,8 +690,10 @@ function commands.send()
     end
   end
   local body = message.from(my, util.short(me), clean)
+  local parts = { kind = "message", from = my, pane = util.short(me), text = clean, to_name = target.name }
   local _, before = agents.status(target.block_id) -- the mark is taken before anything is typed
-  local ok, reason, code
+  local ok, reason, code, seen
+  local routed = false
   local strict = (own and target.program == "claude" and not target.seen_status) or nil
   -- has the target's program been seen to report a state? (its own record says so)
   local trec = registry.get(target.block_id)
@@ -601,25 +702,32 @@ function commands.send()
     -- earlier messages for this pane are still queued: this one goes behind them
     ok, reason, code = nil, "earlier messages for it are still queued", "blocked"
   else
-    ok, reason, code = agents.deliver(target.block_id, body, { require_status = strict, reported = reported })
+    routed = true
+    ok, reason, code, seen = post.deliver(target.block_id, { body = body, parts = parts }, { require_status = strict, reported = reported })
   end
+  local via = ok and reason or nil -- "inbox": its Claude Code session took it; "typed"
   local queued = false
-  if not ok and (code == "blocked" or code == "blocked_mid" or code == "silent") then
-    -- Never typed into a prompt or a dialog. The watcher types it once the pane can take it.
+  if not ok and (code == "blocked" or code == "blocked_mid" or code == "silent" or code == "busy") then
+    -- Never typed into a prompt or a dialog. The watcher delivers it once the pane can take it.
     if os.getenv("REX_TEAM_NO_WATCH") == "1" then
       util.fail("not delivered: " .. target.name .. ": " .. reason .. " (and the watcher is off, so it cannot be queued)")
     end
+    -- The entry is for one Claude Code process only: the one the routing
+    -- decision above was made for (not one looked up again afterwards).
+    -- When nothing was routed (earlier messages are queued), the one that is
+    -- registered now; and when that cannot be read, the entry is marked so
+    -- that it is never typed.
+    local to_pid, to_born, inbox_only = post.addressee(target.block_id, routed, seen)
     local put, perr = outbox.put({
       to = target.block_id, to_session = agents.session(target.block_id), to_name = target.name,
-      body = body, from = my, kind = "message", require_status = strict,
+      body = body, parts = parts, from = my, kind = "message", require_status = strict,
+      to_pid = to_pid, to_born = to_born, inbox_only = inbox_only,
     })
     if not put then
       util.fail("not delivered: " .. target.name .. ": " .. reason .. "; and it could not be queued (" .. tostring(perr) .. ")")
-    elseif perr then
-      util.warn(perr)
     end
     if not spawn.ensure_watcher() then
-      util.warn("the message is queued, but the watcher that types it could not be started; the next rex-team command tries again")
+      util.warn("the message is queued, but the watcher that delivers it could not be started; the next rex-team command tries again")
     end
     queued = true
   elseif not ok then
@@ -636,11 +744,11 @@ function commands.send()
     end)
   end
   if queued then
-    say("queued for " .. target.name .. ": " .. reason .. ". It is typed as soon as that pane can take it: do not send it again.")
+    say("queued for " .. target.name .. ": " .. reason .. ". It is delivered as soon as that pane can take it: do not send it again.")
   else
     say("sent to " .. target.name)
   end
-  return out({ sent = not queued, queued = queued, to = target.name })
+  return out({ sent = not queued, queued = queued, to = target.name, via = via })
 end
 
 function commands.read()
@@ -769,6 +877,6 @@ end
 
 local fn = commands[cmd or ""]
 if not fn then
-  util.usage("unknown command " .. tostring(cmd) .. ": rex-team <spawn|ls|wait|send|read|kill|adopt|whoami|templates|version> ... (rex-team help)")
+  util.usage("unknown command " .. tostring(cmd) .. ": rex-team <spawn|ls|wait|send|read|kill|adopt|whoami|templates|hooks|version> ... (rex-team help)")
 end
 fn()

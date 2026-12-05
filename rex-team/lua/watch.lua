@@ -14,6 +14,7 @@ local registry = require("rexteam.registry")
 local agents = require("rexteam.agents")
 local message = require("rexteam.message")
 local outbox = require("rexteam.outbox")
+local post = require("rexteam.post")
 local spawn = require("rexteam.spawn")
 
 agents.all_sessions = true
@@ -31,6 +32,7 @@ local S = {
   told = {}, -- pane -> the last reason logged for not typing its queued message
   idle_since = nil,
   ticks = 0,
+  again = false, -- a second look at the queue is already due
 }
 
 -- level: "error" (something did not work) or "info" (what the watcher did).
@@ -71,12 +73,12 @@ end
 local function flush()
   local left, still = outbox.flush(function(e)
     agents.learn(e.to, e.to_session)
-    local ok, why, code = agents.deliver(e.to, e.body, { require_status = e.require_status == true, reported = reported(e.to) })
+    local ok, why, code = post.deliver(e.to, { body = e.body, parts = e.parts, to_pid = e.to_pid, to_born = e.to_born, inbox_only = e.inbox_only }, { require_status = e.require_status == true, reported = reported(e.to), wait = 0.5 })
     if ok then
       S.told[e.to] = nil
     elseif outbox.GRACE[code] and S.told[e.to] ~= why then
       S.told[e.to] = why
-      log("info", "queued " .. tostring(e.kind) .. " for " .. tostring(e.to_name) .. " not typed yet: " .. tostring(why))
+      log("info", "queued " .. tostring(e.kind) .. " for " .. tostring(e.to_name) .. " not delivered yet: " .. tostring(why))
     end
     return ok, why, code
   end, function(e, why)
@@ -94,11 +96,14 @@ local function note(rec, kind, text)
     return
   end
   local body = message.note(kind, rec.name, text)
-  local ok, why, code
+  local parts = { kind = "note", note = kind, child = rec.name, text = text, to_name = rec.parent_name }
+  local ok, why, code, seen
+  local routed = false
   if S.waiting[rec.parent] or (outbox.pending() and outbox.has_for(rec.parent)) then
     ok, why, code = nil, "earlier messages for it are still queued", "blocked"
   else
-    ok, why, code = agents.deliver(rec.parent, body, { reported = reported(rec.parent) })
+    routed = true
+    ok, why, code, seen = post.deliver(rec.parent, { body = body, parts = parts }, { reported = reported(rec.parent), wait = 0.5 })
   end
   if ok then
     return true
@@ -111,14 +116,20 @@ local function note(rec, kind, text)
     outbox.give_up({ to = rec.parent, to_name = rec.parent_name, from = "watcher", kind = "note", body = body }, why)
     return false
   end
+  -- for the Claude Code process the routing decision was made for; when
+  -- nothing was routed, for the one registered now, and when that cannot be
+  -- read the entry is marked so that it is never typed (as in send)
+  local to_pid, to_born, inbox_only = post.addressee(rec.parent, routed, seen)
   local put, perr = outbox.put({
     to = rec.parent, to_session = agents.session(rec.parent), to_name = rec.parent_name,
-    body = body, from = "watcher", kind = "note",
+    body = body, parts = parts, from = "watcher", kind = "note", to_pid = to_pid, to_born = to_born, inbox_only = inbox_only,
   })
   if put then
     S.waiting[rec.parent] = true
   else
-    log("error", "note " .. kind .. " for " .. tostring(rec.parent_name) .. " lost: " .. tostring(why) .. "; queue: " .. tostring(perr))
+    -- not queued: written down, so that "ls" tells the operator
+    local noted = outbox.give_up({ to = rec.parent, to_name = rec.parent_name, from = "watcher", kind = "note", body = body }, tostring(why) .. "; and it could not be queued (" .. tostring(perr) .. ")")
+    log("error", "note " .. kind .. " for " .. tostring(rec.parent_name) .. " not queued (" .. (noted and "written to undelivered.log" or "and it could not be written to undelivered.log") .. "): " .. tostring(why) .. "; queue: " .. tostring(perr))
   end
   return false
 end
@@ -251,6 +262,20 @@ rex.on("terminal.program_status_changed", safely("status", function(ctx, ev)
   local state = ev.record and ev.record.state
   if S.waiting[id] and state ~= "blocked" then
     flush() -- a pane with queued messages left its prompt, or reported for the first time
+    -- When a turn has just ended, the pane's next inbox waiter needs a
+    -- moment to start: look once more soon, not only at the next 5 s tick.
+    if S.waiting[id] and not S.again then
+      S.again = true
+      rex.after(2, function()
+        S.again = false
+        if S.active and mine() and outbox.pending() then
+          local ok, err = pcall(flush)
+          if not ok then
+            log("error", "retry: " .. tostring(err))
+          end
+        end
+      end)
+    end
   end
   local rec = registry.get(id)
   if not rec or not state then

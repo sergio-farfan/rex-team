@@ -7,7 +7,7 @@
 #                 messages between parent, children and peer siblings, reads and
 #                 closes children. A thin wrapper: the work is Lua run with "rex do".
 #  Author       : Sergio Farfan
-#  Version      : 0.4.0
+#  Version      : 0.5.0
 #  Created      : 2026-12-03
 #  Runtime      : bash  |  Python >= 3.9  |  rex (Rex CLI, Lua 5.1)
 # ==============================================================================
@@ -24,6 +24,7 @@
 #   rex-team kill <name> | kill --all
 #   rex-team adopt [<old pane>] [--force]    take over the children of a pane that no longer runs an agent
 #   rex-team whoami | templates | version
+#   rex-team hooks [--rearm]                 the Claude Code hook entries for the inbox, as JSON
 #   --json, before or after the command: machine-readable output
 # Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child needs attention.
 # Location: ~/bin/rex/ (local to this laptop, separate from ~/bin/herdr).
@@ -38,9 +39,9 @@ esac
 # resolved through the link only when the command itself is a link.
 DIR=$(cd "$(dirname "$0")" && pwd)
 [ -f "$DIR/lua/main.lua" ] || DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-# One python start does the rest. First it refuses a state or template folder
-# that lies in Herdr's files (as written or through a link), before anything
-# there is listed. Then: this process's ancestors (one ps call, for the "is
+# One python start does the rest. First it refuses a state or template folder,
+# or a send --file path, that lies in Herdr's files (as written or through a
+# link), before anything there is listed or read. Then: this process's ancestors (one ps call, for the "is
 # this really your pane" check), the registry's file names, the time to the
 # millisecond, where the folders really are, and the arguments, as JSON for
 # the Lua side. The arguments are passed on untouched.
@@ -62,12 +63,48 @@ def refuse(what, path):
     sys.stderr.write("rex-team: %s points into Herdr files (%s): refused, nothing was read\n" % (what, path))
     sys.exit(1)
 state = os.environ.get("REX_TEAM_STATE") or os.path.join(home, ".local", "state", "rex-team")
-for part in (state, os.path.join(state, "agents"), os.path.join(state, "outbox")):
+# A relative folder would be another folder for every pane that reads it.
+if not os.path.isabs(state):
+    sys.stderr.write("rex-team: REX_TEAM_STATE must be an absolute path (%s): refused, nothing was read\n" % state)
+    sys.exit(1)
+for part in (state, os.path.join(state, "agents"), os.path.join(state, "outbox"), os.path.join(state, "inbox")):
     if inside_herdr(part):
         refuse("REX_TEAM_STATE", state)
+# A state folder whose folders are links sends what rex-team writes elsewhere.
+for leaf in ("agents", "outbox", "inbox", "claude"):
+    if os.path.islink(os.path.join(state, leaf)):
+        sys.stderr.write("rex-team: REX_TEAM_STATE has a link in place of its %s folder (%s): refused, nothing was read\n" % (
+            leaf, os.path.join(state, leaf)))
+        sys.exit(1)
 templates = os.environ.get("REX_TEAM_TEMPLATES")
-if templates and inside_herdr(templates):
-    refuse("REX_TEAM_TEMPLATES", templates)
+tdir = templates or os.path.join(os.path.dirname(lib), "templates")
+if inside_herdr(tdir):
+    refuse("REX_TEAM_TEMPLATES" if templates else "the template folder", tdir)
+# send --file: the path is checked here with links followed, before anything
+# reads it. The words are read the way lua/main.lua reads them: options count
+# up to a "--" word, and the last --file wins.
+rest = list(argv)
+while rest and rest[0] == "--json":
+    rest.pop(0)
+file_arg, file_real = None, None
+if rest and rest[0] == "send":
+    i = 1
+    while i < len(rest):
+        if rest[i] == "--":
+            break
+        if rest[i] == "--file" and i + 1 < len(rest):
+            file_arg = rest[i + 1]
+            i += 1
+        i += 1
+if file_arg is not None:
+    p = file_arg
+    if p.startswith("~/"):
+        p = home + p[1:]
+    elif not p.startswith("/"):
+        p = os.path.join(cwd, p)
+    if inside_herdr(p):
+        refuse("--file", p)
+    file_real = os.path.realpath(p)
 parents, ps_ok = {}, True
 try:
     out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
@@ -88,10 +125,21 @@ try:
     records = sorted(f for f in os.listdir(os.path.join(state, "agents")) if f.endswith(".json"))
 except OSError:
     records = []
+# ls: "bad_files" says how many damaged files lie in the outbox. Nothing is
+# changed here: the sweep of the inbox folders (hooks/inbox_hook.py) is run
+# by lua/main.lua, after it has read the options and checked the caller.
+bad = 0
+if rest and rest[0] == "ls":
+    try:
+        bad += sum(1 for f in os.listdir(os.path.join(state, "outbox")) if f.endswith(".bad"))
+    except OSError:
+        pass
 out = {"lib": lib, "pids": ",".join(chain), "ps_ok": ps_ok, "cwd": cwd, "argv": argv, "records": records,
        "now": "%.3f" % time.time(), "state_real": os.path.realpath(state)}
-if templates:
-    out["templates_real"] = os.path.realpath(templates)
+out["templates_real"] = os.path.realpath(tdir)
+out["bad_files"] = bad
+if file_arg is not None:
+    out["file_arg"], out["file_real"] = file_arg, file_real
 print(json.dumps(out))
 ' "$DIR/lua" "$$" "$PWD" "$@")
 exec rex "do" "$DIR/lua/main.lua" --args - <<<"$PAYLOAD"

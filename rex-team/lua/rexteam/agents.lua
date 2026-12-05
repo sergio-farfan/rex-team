@@ -159,6 +159,41 @@ function M.program(proc)
   return names(proc)[1]
 end
 
+-- An agent among the processes between the foreground program and the one
+-- the pane started (Rex's "ancestors", nearest first): an agent that has
+-- handed the terminal to a program it runs. Its name, or nil.
+function M.agent_above(proc)
+  local list = type(proc) == "table" and proc.ancestors or nil
+  if type(list) ~= "table" then
+    return nil
+  end
+  local extra = util.split_list(os.getenv("REX_TEAM_EXTRA_AGENTS"))
+  for _, a in ipairs(list) do
+    for _, n in ipairs(names({ foreground = a })) do
+      if M.PROGRAMS[n] or util.contains(extra, n) then
+        return n
+      end
+    end
+  end
+  return nil
+end
+
+-- True when an agent above the foreground program cannot be ruled out: Rex
+-- gave no list of parents and the foreground program is not the one the
+-- pane started. Rex leaves the list out when it is longer than 16, when one
+-- of its processes has exited, and when the foreground program is the
+-- pane's own.
+function M.parents_unknown(proc)
+  if type(proc) ~= "table" or type(proc.foreground) ~= "table" then
+    return true
+  end
+  if type(proc.ancestors) == "table" then
+    return false
+  end
+  local own = type(proc.child) == "table" and proc.child.pid ~= nil and proc.child.pid == proc.foreground.pid
+  return not own
+end
+
 -- True and the matching name when the pane's foreground program is one of
 -- PROGRAMS or of REX_TEAM_EXTRA_AGENTS (a test hook, and for agents the
 -- list does not know); else false, the program's name and the read error.
@@ -268,11 +303,14 @@ end
 --     until they report again; with opts.require_status, any pane;
 --   * the state is read once more directly before the paste, and again after
 --     it: Enter is pressed only when that last look reads a state and the
---     state is not blocked.
+--     state is not blocked;
+--   * opts.guard, when given, is called right before that last look: when it
+--     returns a reason (and a code, else busy), nothing is typed.
+--     post.deliver uses it to look at the inbox registration again.
 -- A prompt that appears between the look before the paste and the paste
 -- itself cannot be excluded with Rex's API. Returns true, or nil, a reason
--- and a code: gone, unknown, blocked, silent, mute, not_agent, write
--- (nothing typed), blocked_mid (typed, Enter withheld: the caller queues the
+-- and a code: gone, unknown, blocked, silent, mute, not_agent, write,
+-- or the guard's code, busy when it gives none (nothing typed), blocked_mid (typed, Enter withheld: the caller queues the
 -- whole message again, because a prompt may have swallowed the text), enter
 -- (typed, Enter failed).
 function M.deliver(block_id, body, opts)
@@ -313,7 +351,15 @@ function M.deliver(block_id, body, opts)
       return c == "\n" and " | " or " "
     end))
   end
-  -- the last look, directly before the paste
+  -- the caller's guard (the inbox registration), then the last look at the
+  -- state, directly before the paste: nothing comes between that look and
+  -- the paste
+  if type(opts.guard) == "function" then
+    local stop, scode = opts.guard()
+    if stop then
+      return nil, tostring(stop), scode or "busy"
+    end
+  end
   state, _, err = M.status(block_id)
   why, code = refusal(state, err)
   if why then

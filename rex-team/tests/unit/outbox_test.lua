@@ -184,5 +184,105 @@ return function(t)
   end
   t.eq(calls, want, "twenty messages put in a row come out in the same order")
 
+  -- C61: an entry put with an older clock (a watcher note: whole seconds,
+  -- no start time from the wrapper) sorts after one already queued
+  do
+    local args = rex.args
+    local saved = args.now
+    args.now = "2000000000.400"
+    outbox.put({ to = A, to_name = "a", body = "sent-first", from = "x", kind = "message" })
+    args.now = "2000000000"
+    outbox.put({ to = A, to_name = "a", body = "noted-later", from = "watcher", kind = "note" })
+    args.now = "1000000000"
+    outbox.put({ to = A, to_name = "a", body = "noted-last", from = "watcher", kind = "note" })
+    args.now = saved
+    local names = {}
+    for _, f in ipairs(util.list_dir(outbox.dir())) do
+      if f:match("%.json$") then
+        names[#names + 1] = f:match("^(%d+)%-")
+      end
+    end
+    table.sort(names)
+    t.eq(names, { "002000000000400", "002000000000401", "002000000000402" }, "each new entry gets a stamp one more than the highest queued one")
+    calls = {}
+    outbox.flush(function(e)
+      calls[#calls + 1] = e.body
+      return true
+    end)
+    t.eq(calls, { "sent-first", "noted-later", "noted-last" }, "an entry put with an older clock is delivered after the one queued before it")
+    args.now = "1000000000"
+    outbox.put({ to = A, to_name = "a", body = "alone", from = "x", kind = "message" })
+    args.now = saved
+    local stamp
+    for _, f in ipairs(util.list_dir(outbox.dir())) do
+      stamp = f:match("^(%d+)%-") or stamp
+    end
+    t.eq(stamp, "001000000000000", "with nothing queued the clock is used as it is")
+    outbox.flush(function() return true end)
+  end
+
+  -- to_pid and to_born, when there, must be a number and a string
+  util.write_file(outbox.dir() .. "/000000000000004-000001-badpid.json", rex.json.encode({ to = A, body = "x", created_at = 1, to_pid = "123" }))
+  util.write_file(outbox.dir() .. "/000000000000005-000001-badborn.json", rex.json.encode({ to = A, body = "x", created_at = 1, to_pid = 123, to_born = 5 }))
+  outbox.put({ to = A, to_name = "a", body = "with-identity", from = "x", kind = "message", to_pid = 123, to_born = "Fri Dec 4 21:13:55 2026" })
+  calls = {}
+  outbox.flush(function(e)
+    calls[#calls + 1] = e.body .. ":" .. tostring(e.to_pid) .. ":" .. tostring(e.to_born)
+    return true
+  end)
+  t.eq(calls, { "with-identity:123:Fri Dec 4 21:13:55 2026" }, "an entry keeps the process it was queued for")
+  t.ok(util.exists(outbox.dir() .. "/000000000000004-000001-badpid.json.bad") and util.exists(outbox.dir() .. "/000000000000005-000001-badborn.json.bad"), "an identity of the wrong type is a damaged entry")
+
+  -- C68: an entry whose marker cannot be written is taken back, and the caller told
+  do
+    local realw = util.write_file
+    util.write_file = function(p, s)
+      if p:match("outbox%.pending$") then
+        return nil, "no room"
+      end
+      return realw(p, s)
+    end
+    local put, perr = outbox.put({ to = A, to_name = "a", body = "no-marker", from = "x", kind = "message" })
+    util.write_file = realw
+    t.eq(put, nil, "an entry without its marker is not queued")
+    t.ok(tostring(perr):find("queue marker", 1, true) ~= nil, "and the caller is told why: " .. tostring(perr))
+    local left = 0
+    for _, f in ipairs(util.list_dir(outbox.dir())) do
+      if f:match("%.json$") then
+        left = left + 1
+      end
+    end
+    t.eq(left, 0, "nothing of it is left in the outbox")
+    -- A60: when the entry cannot be taken back either, the caller learns that it may still be delivered
+    local realr = os.remove
+    util.write_file = function(p, s)
+      if p:match("outbox%.pending$") then
+        return nil, "no room"
+      end
+      return realw(p, s)
+    end
+    os.remove = function() return nil, "not permitted" end
+    put, perr = outbox.put({ to = A, to_name = "a", body = "stays", from = "x", kind = "message" })
+    util.write_file = realw
+    os.remove = realr
+    t.eq(put, nil, "A60: an entry that cannot be taken back is still not reported as queued")
+    t.ok(tostring(perr):find("may still be delivered", 1, true) ~= nil, "A60: and the caller learns that it may still be delivered: " .. tostring(perr))
+    for _, f in ipairs(util.list_dir(outbox.dir())) do
+      if f:match("%.json$") then
+        os.remove(outbox.dir() .. "/" .. f)
+      end
+    end
+    -- inbox_only, when there, must be true or false
+    util.write_file(outbox.dir() .. "/000000000000006-000001-badonly.json", rex.json.encode({ to = A, body = "x", created_at = 1, inbox_only = "yes" }))
+    outbox.put({ to = A, to_name = "a", body = "only", from = "x", kind = "message", inbox_only = true })
+    local got = {}
+    outbox.flush(function(e)
+      got[#got + 1] = e.body .. ":" .. tostring(e.inbox_only)
+      return true
+    end)
+    t.eq(got, { "only:true" }, "an entry keeps its inbox-only mark")
+    t.ok(util.exists(outbox.dir() .. "/000000000000006-000001-badonly.json.bad"), "a mark of the wrong type is a damaged entry")
+  end
+
   rex.exec({ "rm", "-rf", outbox.dir(), outbox.undelivered_path(), util.state_dir() .. "/outbox.pending", util.state_dir() .. "/outbox.flushing" })
 end

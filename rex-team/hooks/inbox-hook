@@ -1,0 +1,92 @@
+#!/bin/bash
+# ==============================================================================
+#  Title        : rex-team inbox hook: launcher
+#  File         : inbox-hook
+#  Description  : What a Claude Code hook entry runs (SessionStart, Stop, and
+#                 with the word "rearm" PostToolUse for rex-team children).
+#                 Leaves at once outside a Rex pane, inside Herdr, with
+#                 REX_TEAM_NO_INBOX=1 in the session's environment, and in a
+#                 session that is not interactive; otherwise starts
+#                 inbox_hook.py, which waits for rex-team messages.
+#                 Status 2 means "wake the session" to Claude Code. Only
+#                 inbox_hook.py ends with it, after it has written a message
+#                 out: whatever else happens here or in Python ends with 0
+#                 (or, when bash cannot start python3 at all, 126 or 127).
+#  Author       : Sergio Farfan
+#  Version      : 0.5.0
+#  Created      : 2026-12-04
+#  Runtime      : bash 3.2 or later  |  Python >= 3.9
+# ==============================================================================
+[ -n "${REX_BLOCK:-}" ] || exit 0
+[ -z "${HC_TERMINAL_ID:-}" ] || exit 0
+[ "${REX_TEAM_NO_INBOX:-}" != "1" ] || exit 0
+case "${REX_TEAM_STATE:-/}" in /*) ;; *) exit 0 ;; esac   # a relative state folder is no state folder
+key=${REX_BLOCK#block:}
+case "$key" in ''|*[!0-9A-Fa-f-]*) exit 0 ;; esac
+# Only an interactive session can take a message. A one-shot run ("claude -p")
+# waits for its hooks to end, so a waiter there would hold it up for good.
+# Claude Code tells its hooks how it runs: both marks must say "interactive".
+# When it says nothing, inbox_hook.py writes that down and starts no waiter.
+if [ -z "${CLAUDE_CODE_ENTRYPOINT:-}" ]; then
+  [ "${1:-}" != "rearm" ] || exit 0
+else
+  [ "$CLAUDE_CODE_ENTRYPOINT" = "cli" ] || exit 0
+  [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = "1" ] || exit 0
+fi
+here=${BASH_SOURCE[0]%/*}
+[ -f "$here/inbox_hook.py" ] || exit 0
+command -v python3 >/dev/null 2>&1 || exit 0
+
+# Is the path inside Herdr's files? (macOS volumes do not tell upper from lower case.)
+in_herdr() {
+  local h
+  shopt -s nocasematch
+  for h in "$HOME" "$home_real"; do
+    case "$1" in
+      "$h"/bin/herdr*|"$h"/.config/herdr*|"$h"/.local/state/herdr*|"$h"/.codex*) shopt -u nocasematch; return 0 ;;
+    esac
+  done
+  shopt -u nocasematch
+  return 1
+}
+
+if [ "${1:-}" = "rearm" ] && [ -n "${CLAUDE_PID:-}" ]; then
+  # After a tool call: leave when this session's waiter is alive, without
+  # starting Python. The state folder as written is checked against Herdr's
+  # before anything in it is resolved; then the inbox folder (no link) with
+  # links followed. The two files are read only when each is a plain file:
+  # the pid file names the waiter and the Claude Code process it serves, the
+  # heartbeat ("<time> <claude pid>") must name this process and be at most
+  # 15 seconds old.
+  state=${REX_TEAM_STATE:-$HOME/.local/state/rex-team}
+  home_real=$(cd -P "$HOME" 2>/dev/null && pwd -P) || home_real=$HOME
+  root_real=
+  if ! in_herdr "$state" && [ ! -L "$state/inbox" ]; then
+    root_real=$(cd -P "$state/inbox" 2>/dev/null && pwd -P) || root_real=
+  fi
+  pidfile="$state/inbox/$key.pid"
+  beatfile="$state/inbox/$key.beat"
+  if [ -n "$root_real" ] && ! in_herdr "$root_real" && [ -f "$pidfile" ] && [ ! -L "$pidfile" ] \
+     && [ -f "$beatfile" ] && [ ! -L "$beatfile" ]; then
+    waiter='' owner='' at='' beater=''
+    read -r waiter owner < "$pidfile" || true
+    read -r at beater < "$beatfile" || true
+    case "$waiter" in ''|*[!0-9]*|???????????*) waiter='' ;; esac
+    case "$at" in ''|*[!0-9]*|???????????*) at=0 ;; esac
+    now=$(date +%s)
+    age=$((now - 10#$at))   # base 10: a time such as 08 is no octal number
+    if [ -n "$waiter" ] && [ "$owner" = "$CLAUDE_PID" ] && [ "$beater" = "$CLAUDE_PID" ] \
+       && [ "$age" -ge -1 ] && [ "$age" -le 15 ] && kill -0 "$waiter" 2>/dev/null; then
+      exit 0
+    fi
+  fi
+fi
+# Python runs the hook through this small start-up: a file that is missing or
+# does not compile, or any error in it, ends with 0, never with Python's own 2.
+exec python3 -I -c 'import os, runpy, sys
+sys.argv = sys.argv[1:]
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+except BaseException:
+    pass
+os._exit(0)' "$here/inbox_hook.py" "$@"

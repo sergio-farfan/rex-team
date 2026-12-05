@@ -7,21 +7,24 @@
 --  Created      : 2026-12-04
 -- ==============================================================================
 
--- These pin down the runtime itself, exactly as it is in rex 0.1.0-preview.25.
--- If one fails after a Rex update, read the comment: either Rex fixed the
--- difference (then change the pin and say so in the notes), or the code may
--- be relying on the old behaviour.
+-- These pin down the runtime itself. If one fails after a Rex update, read
+-- the comment: either Rex changed (then change the pin and say so in the
+-- notes), or the code may be relying on the old behaviour.
+-- 4 Dec 2026: the Rex update of that day ("rex version": 1.0.1, API revision
+-- 31) removed the two differences from Lua 5.1 that 0.1.0-preview.25 had, and
+-- the first and the third pin below were changed to Lua 5.1's behaviour. On
+-- the older Rex those two fail; the code works on both.
 return function(t)
-  -- An error caught by pcall detaches the open upvalues of running functions
-  -- (not Lua 5.1 behaviour; probed 4 Dec 2026, rex 0.1.0-preview.25). The
-  -- code keeps shared state in tables because of it. If this reports 2,
-  -- Rex fixed it; the tables stay correct either way.
+  -- In rex 0.1.0-preview.25 an error caught by pcall detached the open
+  -- upvalues of running functions (not Lua 5.1 behaviour; probed 4 Dec 2026):
+  -- this gave 1. The code keeps shared state in tables because of it, and
+  -- the tables are correct on both.
   local n = 0
   local function inc() n = n + 1 end
   inc()
   pcall(error, "x")
   inc()
-  t.eq(n, 1, "a local shared with a closure is cut loose by a caught error: 1 in Rex today (Lua 5.1 gives 2)")
+  t.eq(n, 2, "a local shared with a closure stays shared after a caught error, as in Lua 5.1 (rex 0.1.0-preview.25 gave 1)")
   local S = { n = 0 }
   local function incS() S.n = S.n + 1 end
   incS()
@@ -29,11 +32,12 @@ return function(t)
   incS()
   t.eq(S.n, 2, "a table field stays shared after a caught error")
 
-  -- string.match gives no value at all on a miss (Lua 5.1 gives one nil), so
-  -- a match is never passed straight to tonumber or tostring: spawn.lua's
-  -- lock code did, and failed on a lock file without a time stamp.
+  -- In rex 0.1.0-preview.25 string.match gave no value at all on a miss
+  -- (Lua 5.1 gives one nil), so a match is never passed straight to tonumber
+  -- or tostring: spawn.lua's lock code did, and failed on a lock file
+  -- without a time stamp. Assigning it to a local first is right on both.
   local count = select("#", ("abc"):match("x"))
-  t.eq(count, 0, "a failed match gives no value in Rex today (Lua 5.1 gives one nil)")
+  t.eq(count, 1, "a failed match gives one nil, as in Lua 5.1 (rex 0.1.0-preview.25 gave no value)")
   local miss = ("abc"):match("(%d+)")
   t.eq(miss, nil, "assigned to a local, a failed match is nil")
   t.eq(("abc"):match("(%d+)") or "none", "none", "and 'or' sees it as nil")
@@ -59,6 +63,50 @@ return function(t)
   t.ok(os.remove(d .. "/sub/file"), "os.remove removes a file")
   t.ok(os.remove(d .. "/sub"), "os.remove removes an empty folder")
   os.remove(d)
+
+  -- os.rename(p, p) tells whether something is at a path without opening it
+  -- (util.present; contract 8, probed on the updated Rex 4 Dec 2026): true
+  -- for a file, also one that cannot be opened; nil and "no such file or
+  -- directory" when it or its folder is missing; nil and "permission
+  -- denied" when its folder cannot be entered. No error number is returned.
+  do
+    local util = require("rexteam.util")
+    local base = os.getenv("REX_TEAM_STATE") .. "/renametest"
+    rex.exec({ "mkdir", "-p", base .. "/locked" })
+    local fh = io.open(base .. "/closed", "w")
+    fh:write("x")
+    fh:close()
+    fh = io.open(base .. "/locked/inside", "w")
+    fh:write("x")
+    fh:close()
+    rex.exec({ "chmod", "000", base .. "/closed" })
+    rex.exec({ "chmod", "000", base .. "/locked" })
+    local R = {}
+    local okp, perr = pcall(function()
+      R.opened = io.open(base .. "/closed", "r") ~= nil
+      R.closed = { os.rename(base .. "/closed", base .. "/closed") }
+      R.missing = { os.rename(base .. "/nothing", base .. "/nothing") }
+      R.nofolder = { os.rename(base .. "/nofolder/x", base .. "/nofolder/x") }
+      R.locked = { os.rename(base .. "/locked/inside", base .. "/locked/inside") }
+      R.present = { util.present(base .. "/closed"), util.present(base .. "/nothing"), util.present(base .. "/nofolder/x"), util.present(base .. "/locked/inside") }
+    end)
+    rex.exec({ "chmod", "700", base .. "/locked" })
+    rex.exec({ "chmod", "600", base .. "/closed" })
+    rex.exec({ "rm", "-rf", base })
+    t.ok(okp, "the rename probes ran: " .. tostring(perr))
+    t.eq(R.opened, false, "a file of mode 000 cannot be opened (the test means something)")
+    t.eq(R.closed and R.closed[1], true, "os.rename(p, p) is true for a file that cannot be opened")
+    t.ok(R.missing and R.missing[1] == nil and tostring(R.missing[2]):lower():find("no such file or directory", 1, true) ~= nil, "a missing file: nil and no such file or directory (" .. tostring(R.missing and R.missing[2]) .. ")")
+    t.ok(R.nofolder and R.nofolder[1] == nil and tostring(R.nofolder[2]):lower():find("no such file or directory", 1, true) ~= nil, "a missing folder: the same (" .. tostring(R.nofolder and R.nofolder[2]) .. ")")
+    t.ok(R.locked and R.locked[1] == nil and tostring(R.locked[2]):lower():find("permission denied", 1, true) ~= nil, "a folder that cannot be entered: nil and permission denied (" .. tostring(R.locked and R.locked[2]) .. ")")
+    t.eq(R.locked and type(R.locked[3]), "nil", "and no error number")
+    t.eq(R.present and { R.present[1], R.present[2], R.present[3], R.present[4] == nil }, { true, false, false, true }, "util.present: there, missing, missing, cannot be told")
+  end
+
+  -- %s is ASCII white space only: byte 160 (the second byte of a no-break
+  -- space in UTF-8) is not matched, so message.check maps such runs itself
+  t.eq(("\160"):find("%s"), nil, "%s does not match byte 160")
+  t.eq(("\194\160"):match("^%s+$"), nil, "nor a no-break space")
 
   -- string.format with a zero-padded float (the outbox file names)
   t.eq(string.format("%015.0f-%06d", 1796371200123, 7), "001796371200123-000007", "zero-padded millisecond stamp")

@@ -5,8 +5,144 @@ local util = require("rexteam.util")
 local registry = require("rexteam.registry")
 local agents = require("rexteam.agents")
 local templates = require("rexteam.templates")
+local inbox = require("rexteam.inbox")
 
 local M = {}
+
+-- The Claude Code hook entries that give a session the inbox: one waiter
+-- started when the session starts and when a turn ends, and with rearm one
+-- more after each tool call, so that a second message in the same turn also
+-- arrives at the next tool call. As a table for a settings file.
+function M.hook_settings(rearm)
+  local hook = "'" .. (util.root() .. "/hooks/inbox-hook"):gsub("'", "'\\''") .. "'"
+  local function entry(cmd)
+    -- the waiter lives as long as the session: the time limit is 30 days
+    return { { hooks = { { type = "command", command = cmd, asyncRewake = true, timeout = 2592000 } } } }
+  end
+  local hooks = { SessionStart = entry(hook), Stop = entry(hook) }
+  if rearm then
+    hooks.PostToolUse = entry(hook .. " rearm")
+  end
+  return { hooks = hooks }
+end
+
+-- Adler-32 of a text as 8 hex digits.
+local function adler32(s)
+  local a, b = 1, 0
+  for i = 1, #s do
+    a = (a + s:byte(i)) % 65521
+    b = (b + a) % 65521
+  end
+  return string.format("%04x%04x", b, a)
+end
+
+-- x XOR y for two numbers from 0 to 255 (Lua 5.1 has no bit operators).
+local function xor8(x, y)
+  local r, bit = 0, 1
+  for _ = 1, 8 do
+    local xb, yb = x % 2, y % 2
+    if xb ~= yb then
+      r = r + bit
+    end
+    x, y, bit = (x - xb) / 2, (y - yb) / 2, bit * 2
+  end
+  return r
+end
+
+-- FNV-1a 32 of a text as 8 hex digits. Lua's numbers are doubles, so the
+-- multiplication by the prime (16777619 = 256 * 65536 + 403) modulo 2^32 is
+-- done in two 16-bit halves, where every product stays exact.
+local function fnv1a32(s)
+  local h = 2166136261
+  for i = 1, #s do
+    local low = h % 256
+    h = h - low + xor8(low, s:byte(i))
+    local hi, lo = math.floor(h / 65536), h % 65536
+    h = (lo * 403 + ((hi * 403 + lo * 256) % 65536) * 65536) % 4294967296
+  end
+  return string.format("%04x%04x", math.floor(h / 65536), h % 65536)
+end
+M.adler32, M.fnv1a32 = adler32, fnv1a32
+
+-- The text of the settings file for a copy of rex-team installed at root.
+-- It is built here, not by the JSON encoder, so that it is the same text
+-- every time.
+function M.hooks_text(root)
+  local hook = "'" .. (root .. "/hooks/inbox-hook"):gsub("'", "'\\''") .. "'"
+  local function entry(cmd)
+    return '[{"hooks": [{"type": "command", "command": ' .. rex.json.encode(cmd) .. ', "asyncRewake": true, "timeout": 2592000}]}]'
+  end
+  return '{"hooks": {\n  "SessionStart": ' .. entry(hook) .. ',\n  "Stop": ' .. entry(hook) .. ',\n  "PostToolUse": ' .. entry(hook .. " rearm") .. '\n}}\n'
+end
+
+-- The file name for that text: hooks-<adler32>-<fnv1a32>-<length in bytes>.json.
+-- Two texts that differ only in the install path can share one checksum
+-- (/tmp/aca and /tmp/bab do for Adler-32), not all three.
+function M.hooks_name(text)
+  return "hooks-" .. adler32(text) .. "-" .. fnv1a32(text) .. "-" .. #text .. ".json"
+end
+
+-- The state folder as an absolute path: a relative one is where the
+-- wrapper found it (rex.args.state_real), else under the command's folder
+-- (rex.args.cwd). nil when neither is known.
+local function absolute_state()
+  local st = util.state_dir()
+  if st:sub(1, 1) == "/" then
+    return st
+  end
+  local real = rex.args and rex.args.state_real
+  if type(real) == "string" and real:sub(1, 1) == "/" then
+    return real
+  end
+  local cwd = rex.args and rex.args.cwd
+  if type(cwd) == "string" and cwd:sub(1, 1) == "/" then
+    return cwd .. "/" .. st:gsub("^%./", "")
+  end
+  return nil
+end
+
+-- The settings file a Claude Code child is started with (claude --settings
+-- <file>): the hook entries with rearm. The user's own settings are not
+-- changed. It is a file because a terminal only has to accept a resume
+-- report of 2048 bytes (Program Resume, "Limits"): with the entries inline, two real
+-- children had no resume record (4 Dec 2026). The file has a folder of its
+-- own, <state>/claude/, apart from the messages; it is named after its
+-- content (two checksums and the length), so another installed copy
+-- (another hook path) writes another file; and every launch compares it
+-- with what it should hold before it is used: a file that differs is
+-- written again, with a warning. The path is always absolute (the child
+-- may start in another folder). Returns the path, or nil when the inbox is
+-- switched off or the hook is not there, or nil and why it could not be
+-- written. dry: nothing is written.
+function M.hooks_file(dry)
+  if inbox.off() or not util.exists(util.root() .. "/hooks/inbox-hook") then
+    return nil
+  end
+  local text = M.hooks_text(util.root())
+  local st = absolute_state()
+  if not st then
+    return nil, "the state folder " .. util.state_dir() .. " is not an absolute path and the folder it is in is not known"
+  end
+  local dir = st .. "/claude"
+  local path = dir .. "/" .. M.hooks_name(text)
+  if not dry then
+    local old = util.read_file(path)
+    if old ~= text then
+      local existed = old ~= nil or util.present(path) ~= false
+      local ok, err = util.ensure_dir(dir)
+      if ok then
+        ok, err = util.write_file(path, text)
+      end
+      if not ok then
+        return nil, tostring(err)
+      end
+      if existed then
+        util.warn("the hook settings file " .. path .. " did not hold what it should and was written again")
+      end
+    end
+  end
+  return path
+end
 
 function M.name_of(block_id)
   local rec = registry.get(block_id)
@@ -122,10 +258,13 @@ local function holds(mine)
 end
 
 -- The owner says it is still at work (a long wait must not look like a dead launch).
+-- False when the lock is no longer this launch's (another launch took it
+-- as stale) or its time could not be written.
 local function renew(mine)
-  if holds(mine) then
-    util.write_file(lock_dir() .. "/owner", mine .. " " .. os.time())
+  if not holds(mine) then
+    return false
   end
+  return util.write_file(lock_dir() .. "/owner", mine .. " " .. os.time()) == true
 end
 
 local function release(mine)
@@ -147,6 +286,7 @@ local function resume_record(block_id, program)
   end
   return nil
 end
+M.resume_record = resume_record
 
 -- The name is free and the parent is under its limit, as the registry stands now.
 local function room(p, full)
@@ -223,21 +363,25 @@ local function launch(p, full, parent_name, command, program, task, peers, queue
     util.fail("the registry could not be written (" .. tostring(perr) .. "); the new pane " .. util.short(block)
       .. (closed and " was closed" or (" could not be closed either (" .. tostring(cerr) .. "): close it by hand")))
   end
-  M.ensure_watcher()
+  if not M.ensure_watcher() and os.getenv("REX_TEAM_NO_WATCH") ~= "1" then
+    util.warn("the watcher could not be started: no notes about " .. full .. " until a rex-team command starts it (rex-team ls does)")
+  end
   if queue then
     local budget = tonumber(os.getenv("REX_TEAM_RESUME_WAIT")) or 40
-    local t0, found, same, at_prompt = os.time(), nil, false, false
-    while not found and not at_prompt and os.time() - t0 < budget do
+    local t0, found, same, at_prompt, lost = os.time(), nil, false, false, false
+    while not found and not at_prompt and not lost and os.time() - t0 < budget do
       found, same = resume_record(block, program)
       if not found then
         -- a child at a prompt or a dialog (folder trust) writes no record
         -- until that is answered: the queue does not wait for it
         at_prompt = agents.status(block) == "blocked"
         if not at_prompt then
-          if held then
-            renew(held)
+          -- without the lock this launch must not hold up the queue, and
+          -- another Claude child may be starting beside this one
+          lost = held ~= nil and not renew(held)
+          if not lost then
+            rex.sleep(0.5)
           end
-          rex.sleep(0.5)
         end
       end
     end
@@ -246,6 +390,9 @@ local function launch(p, full, parent_name, command, program, task, peers, queue
     if at_prompt then
       note = "at a prompt"
       util.warn(full .. " is waiting on a prompt or a dialog (look with rex-team read " .. p.short_name .. ", ask the operator); it has no resume record yet, so until that is answered it will not come back by itself after a Rex restart")
+    elseif lost then
+      note = "the launch queue was lost"
+      util.warn("another launch took the launch queue while " .. full .. " was starting, so its resume record was not waited for: rex-team ls --json shows whether it is resumable")
     elseif not found then
       note = "none"
       util.warn("no resume record for " .. full .. " after " .. waited .. " s: it will not come back by itself after a Rex restart")
@@ -312,12 +459,28 @@ function M.spawn(p)
     if p.effort then
       templates.set_flag(command, "--effort", p.effort)
     end
+    -- a Claude Code child takes messages through the inbox hook, given for this launch only
+    local prog = command[templates.program_index(command)] or ""
+    if prog:match("([^/]+)$") == "claude" then
+      if util.contains(command, "--settings") then
+        if not inbox.off() then
+          util.warn("the template " .. p.kind .. " has its own --settings, so the inbox hook is not added: messages for " .. full .. ' are typed unless those settings hold the entries that "rex-team hooks --rearm" prints')
+        end
+      else
+        local file, err = M.hooks_file(p.dry_run)
+        if file then
+          templates.set_flag(command, "--settings", file)
+        elseif err then
+          util.warn("the inbox hook settings could not be written (" .. err .. "): " .. full .. " is started without the hook, so messages for it are typed")
+        end
+      end
+    end
     local cmd = util.command()
     local tail = {
       "",
       "Your rex-team name is " .. full .. ". Your parent is " .. parent_name .. ".",
       "Report when done or stuck. One short line: " .. cmd .. ' send parent "<line>". Anything longer, or with quotes, backticks or $ signs: write it to a file and run ' .. cmd .. " send parent --file <path> (4000 bytes at most; longer content stays in a result file whose path you send).",
-      'If send answers "queued", the parent is at a prompt and gets the message when that is answered: do not send it again.',
+      'If send answers "queued", the parent is at a prompt or in the middle of a turn and gets the message afterwards: do not send it again.',
     }
     if #peers > 0 then
       local names = {}

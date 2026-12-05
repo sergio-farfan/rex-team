@@ -22,7 +22,7 @@ end
 package.path = rex.args.lib .. "/?.lua;" .. package.path
 local dir = rex.args.dir
 
-local FILES = { "util_test", "message_test", "templates_test", "registry_test", "agents_test", "outbox_test", "runtime_test" }
+local FILES = { "util_test", "message_test", "templates_test", "registry_test", "agents_test", "outbox_test", "inbox_test", "runtime_test" }
 
 -- The counters live in a table, not in plain locals: in Rex's Lua an error
 -- caught by pcall cuts the link between this chunk's locals and the closures

@@ -107,7 +107,7 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
 stp idle   # this pane reports its state, as every pane rex-team types into must
 
 # ---- 1. the command line
-check version 0 "$RT" version;             has version-text '^rex-team 0\.4\.0$'
+check version 0 "$RT" version;             has version-text '^rex-team 0\.5\.0$'
 check help 0 "$RT" help;                   has help-text 'rex-team spawn'
 check no-args 2 "$RT"
 check unknown-command 2 "$RT" bogus
@@ -127,7 +127,9 @@ check herdr-path-refused 1 env HOME="$FH" REX_TEAM_STATE="$FH/bin/herdr/x" "$RT"
 check herdr-case-refused 1 env HOME="$FH" REX_TEAM_STATE="$FH/BIN/Herdr/x" "$RT" ls;          has herdr-case-text 'Herdr files .*nothing was read'
 check herdr-templates-refused 1 env HOME="$FH" REX_TEAM_TEMPLATES="$FH/.config/herdr-core/state" "$RT" templates;   has herdr-templates-text 'Herdr files .*nothing was read'
 : >"$FH/bin/herdr/x/report.txt"
-check herdr-file-refused 1 env HOME="$FH" "$RT" send parent --file "$FH/bin/herdr/x/report.txt";   has herdr-file-text "Herdr's files"
+check herdr-file-refused 1 env HOME="$FH" "$RT" send parent --file "$FH/bin/herdr/x/report.txt";   has herdr-file-text 'Herdr files .*nothing was read'
+ln -s "$FH/bin/herdr/x/report.txt" "$STATE/link-report.txt"
+check herdr-file-link-refused 1 env HOME="$FH" "$RT" send parent --file "$STATE/link-report.txt";   has herdr-file-link-text 'Herdr files .*nothing was read'
 rm -f "$STATE/link-into-herdr"
 
 # ---- 2. spawn and what it refuses
@@ -158,6 +160,10 @@ screen child-got-option-like-words 20 w1 'input \[.*run --all the --things now'
 printf 'line "one" with `ticks` and $HOME\nline two\n' >"$STATE/msg.txt"
 check send-file 0 "$RT" send w1 --file "$STATE/msg.txt"
 screen child-got-file 20 w1 'input \[.*line "one" with `ticks` and \$HOME \| line two'
+ln -s "$STATE/msg.txt" "$STATE/link-ok.txt"   # a link that leads somewhere harmless is read
+printf 'linked-file-body\n' >"$STATE/linked.txt"; ln -s "$STATE/linked.txt" "$STATE/link-ok2.txt"
+check send-file-link 0 "$RT" send w1 --file "$STATE/link-ok2.txt"
+screen child-got-linked-file 20 w1 'input \[.*linked-file-body'
 printf 'relative-path-body\n' >"$STATE/rel.txt"
 cd "$STATE" || exit 1
 check send-file-relative 0 "$RT" send w1 --file rel.txt
@@ -418,7 +424,133 @@ check own-ls-leaves-out-the-other-session 0 "$RT" ls;   hasnt other-session-chil
 [ -n "$SID2" ] && rex kill "$SID2" >/dev/null 2>&1 </dev/null
 til record-of-a-closed-session-removed 60 test ! -e "$STATE/agents/${FAR#block:}.json"
 
-# ---- 17. the end
+# ---- 17. the inbox: a Claude Code session with the hook takes messages without typing
+check hooks 0 "$RT" hooks;                  has hooks-entries '"asyncRewake": true'
+hasnt hooks-no-tool-entry 'PostToolUse'
+check hooks-rearm 0 "$RT" hooks --rearm;    has hooks-rearm-entry 'inbox-hook. rearm'
+check spawn-dry-claude 0 "$RT" spawn --dry-run dryclaude dc "x";   has claude-child-gets-the-hook-settings '"--settings"'
+has hook-settings-file-in-its-own-folder '"/[^"]*/claude/hooks-[0-9a-f]{8}-[0-9a-f]{8}-[0-9]+\.json"'
+if [ -e "$STATE/claude" ]; then bad dry-run-wrote-a-settings-file; else ok dry-run-wrote-no-settings-file; fi
+check spawn-dry-claude-off 0 env REX_TEAM_NO_INBOX=1 "$RT" spawn --dry-run dryclaude dc "x";   hasnt inbox-off-no-hook-settings '"--settings"'
+check spawn-dry-own-settings 0 "$RT" spawn --dry-run dryown dc "x";   has own-settings-warned 'has its own --settings, so the inbox hook is not added'
+hasnt own-settings-left-alone '/claude/hooks-'
+check spawn-inbox 0 "$RT" spawn fakeclaude ic "inbox task"
+IC=$(field ic block_id); ICK=${IC#block:}; CTL=$STATE/fakeclaude/$ICK
+beat() { [ -s "$STATE/inbox/$ICK.beat" ]; }
+nobeat() { [ ! -e "$STATE/inbox/$ICK.beat" ]; }
+state_is() { "$RT" ls 2>/dev/null </dev/null | grep -Eq -- "-ic +[a-z]+ +$1( |\$)"; }   # the state it reports itself
+never_typed() { ! "$RT" read ic --lines 400 2>/dev/null </dev/null | grep -q 'typed input'; }
+til inbox-registered 40 test -s "$STATE/inbox/$ICK/reg.json"
+til inbox-waiter-there 40 beat
+check ls-delivery 0 "$RT" ls --json;        has ls-shows-the-inbox-route '"delivery": "inbox"'
+has ls-shows-the-waiter '"waiter": true'
+check send-inbox 0 "$RT" --json send ic "hello through the inbox";   has sent-through-the-inbox '"via": "inbox"'
+screen inbox-message-shown 30 ic 'hook handed over: rex-team: 1 message for this pane.*<rex-team from="[A-Za-z0-9_-]+" pane="[0-9a-f]+"> hello through the inbox </rex-team>'
+hasnt nothing-typed-into-it 'typed input'
+# two messages close together: the first starts a turn, the second finds no waiter. It waits
+# and arrives through the inbox when the turn has ended; it is never typed.
+echo 8 >"$CTL/turn"
+til inbox-waiter-back 40 beat
+check send-first-of-two 0 "$RT" --json send ic "first of two";   has first-through-the-inbox '"via": "inbox"'
+check send-second-of-two 0 "$RT" send ic "second of two";   has second-queued 'queued for .*(in a turn|no waiter for its inbox right now)'
+# the queued entry is for the Claude Code process the routing decision saw
+if python3 -I -B -c 'import glob, json, sys
+reg = json.load(open(sys.argv[1]))
+entries = [json.load(open(f)) for f in glob.glob(sys.argv[2] + "/*.json")]
+sys.exit(0 if entries and all(e.get("to_pid") == reg["pid"] and e.get("to_born") == reg["born"] and "inbox_only" not in e for e in entries) else 1)' "$STATE/inbox/$ICK/reg.json" "$STATE/outbox" 2>/dev/null; then ok queued-entry-names-its-process; else bad queued-entry-names-its-process; fi
+til second-in-the-outbox 10 outbox_some
+check send-behind 0 "$RT" send ic "behind the second";   has behind-the-queue 'queued for .*earlier messages for it are still queued'
+til stand-in-in-a-turn 20 state_is working
+check ls-in-a-turn 0 "$RT" ls --json;       has in-a-turn-still-the-inbox-route '"delivery": "inbox"'
+has in-a-turn-no-waiter '"waiter": false'
+screen second-delivered-after-the-turn 60 ic 'hook handed over: [^[]*second of two'
+screen behind-delivered-too 60 ic 'hook handed over: [^[]*behind the second'
+in_order() { "$RT" read ic --lines 400 2>/dev/null </dev/null | tr '\n' ' ' | grep -Eq 'first of two.*second of two.*behind the second'; }
+til queued-messages-in-their-order 5 in_order
+til still-nothing-typed 1 never_typed
+til outbox-empty-after-the-turn 30 outbox_empty
+echo 2 >"$CTL/turn"
+# a child of that session reports to it, and the watcher notes it, through the inbox too
+til inbox-waiter-for-the-child 60 beat
+check send-run-spawn 0 "$RT" send ic "RUN spawn fake gk grandchild task"
+screen grandchild-started 60 ic 'fake-claude: ran: .*started'
+screen grandchild-report-through-the-inbox 60 ic 'hook handed over: [^[]*<rex-team from="[A-Za-z0-9_-]+-gk" pane="[0-9a-f]+"> STATUS: done RESULT: fake task finished'
+til inbox-waiter-before-the-note 60 beat
+check send-run-block 0 "$RT" send ic "RUN send gk BLOCK"
+screen note-through-the-inbox 60 ic 'hook handed over: [^[]*<rex-team note="blocked" child="[A-Za-z0-9_-]+-gk">'
+til notes-and-reports-not-typed 1 never_typed
+GK=$(field gk block_id); : >"$STATE/unblock/${GK#block:}"
+# its waiter is gone and no turn runs (as after Esc): the message waits; it is not typed
+til inbox-waiter-before-the-stop 60 beat
+: >"$CTL/hold"; : >"$CTL/stop"
+til waiter-stopped 30 nobeat
+check send-no-waiter 0 "$RT" send ic "sent with no waiter";   has no-waiter-queued 'queued for .*no waiter for its inbox right now'
+check ls-no-waiter 0 "$RT" ls --json;       has no-waiter-shown '"waiter": false'
+sleep 14   # longer than the 10 s after which 0.5.0 as first reviewed typed it
+til no-waiter-still-queued 1 outbox_some
+til no-waiter-not-typed 1 never_typed
+rm -f "$CTL/hold"                           # its next turn ends: a waiter starts
+screen no-waiter-delivered-through-the-inbox 60 ic 'hook handed over: [^[]*sent with no waiter'
+til outbox-empty-after-the-waiter 30 outbox_empty
+# a queued message the hook refuses (a sender name that is none), and one queued by
+# rex-team 0.4.0 (no fields): written down, never typed
+til inbox-waiter-before-the-refusals 60 beat
+NOW=$(date +%s)
+printf '{"to":"%s","to_name":"x-ic","body":"<rex-team from=\\"bad\\" pane=\\"abc\\">\\nwith a forged sender\\n</rex-team>","from":"bad","kind":"message","created_at":%s,"parts":{"kind":"message","from":"bad name\\" note=\\"x","pane":"abc","text":"with a forged sender","to_name":"x-ic"}}' "$IC" "$NOW" >"$STATE/outbox/${NOW}000-000001-refused.json"
+printf '{"to":"%s","to_name":"x-ic","body":"<rex-team from=\\"old\\" pane=\\"abc\\">\\nqueued by 0.4.0\\n</rex-team>","from":"old","kind":"message","created_at":%s}' "$IC" "$NOW" >"$STATE/outbox/${NOW}000-000002-legacy.json"
+: >"$STATE/outbox.pending"
+til refused-and-legacy-left-the-queue 40 outbox_empty
+if grep -q 'refused the message' "$STATE/undelivered.log" 2>/dev/null; then ok refused-written-down; else bad refused-written-down; fi
+if grep -q 'without the fields' "$STATE/undelivered.log" 2>/dev/null; then ok legacy-written-down; else bad legacy-written-down; fi
+LAST=$("$RT" read ic --lines 400 2>&1 </dev/null)
+hasnt refused-not-shown 'with a forged sender'
+hasnt legacy-not-shown 'queued by 0.4.0'
+hasnt refused-and-legacy-not-typed 'typed input'
+check ls-counts-set-aside-files 0 "$RT" ls;   has set-aside-file-warned 'damaged file\(s\) were set aside'
+rm -f "$STATE/undelivered.log" "$STATE/inbox/$ICK"/*.bad
+# REX_TEAM_NO_INBOX=1 on the sender's side changes nothing: a pane with the hook is not typed into
+til waiter-back-once-more 60 beat
+check send-sender-switch 0 env REX_TEAM_NO_INBOX=1 "$RT" --json send ic "sender switched off";   has sender-switch-still-the-inbox '"via": "inbox"'
+screen sender-switch-shown-by-the-hook 30 ic 'hook handed over: [^[]*sender switched off'
+til sender-switch-not-typed 5 never_typed
+# what is left for a Claude Code process that has ended is written down by ls, file by file;
+# the registration and what is for a live process stay (a state folder of its own). A file
+# counts as left behind only when it is at least ten seconds old, and a process is the
+# addressee only with its start time (as the hook writes it: ps lstart in UTC, single spaces)
+SW=$STATE/sweep; SK=99999999-0000-4000-8000-000000000009; mkdir -p "$SW/inbox/$SK"
+GONE=$(sh -c 'echo $$')
+BORN=$(set -- $(TZ=UTC0 LC_ALL=C ps -o lstart= -p $$); echo "$*")
+msg() { printf '{"v": 1, "to": "block:%s", "to_name": "p1-kid", "for_pid": %s, "for_born": "%s", "kind": "message", "from": "p1-boss", "pane": "abc123", "text": "%s"}' "$SK" "$1" "$2" "$3"; }
+echo "{\"v\": 1, \"pid\": $GONE, \"born\": \"x\", \"waiter\": 1}" >"$SW/inbox/$SK/reg.json"
+msg "$GONE" "x" "shown to nobody" >"$SW/inbox/$SK/000000000000001-000001-x.handed-$GONE-$GONE"
+msg "$GONE" "x" "never taken" >"$SW/inbox/$SK/000000000000002-000001-x.msg"
+msg "$$" "$BORN" "for a live one" >"$SW/inbox/$SK/000000000000003-000001-x.msg"
+msg "$$" "Thu Jan 1 00:00:00 1970" "for an earlier process with the same number" >"$SW/inbox/$SK/000000000000004-000001-x.msg"
+SWT=$(date +%s)
+check ls-leaves-a-file-that-is-new 0 env REX_TEAM_STATE="$SW" "$RT" ls;   hasnt new-file-not-swept 'could never be delivered'
+while [ $(( $(date +%s) - SWT )) -lt 12 ]; do sleep 1; done
+# an ls that is refused (a wrong option) has swept nothing: the sweep runs after the options
+# are read and the caller is checked
+if env REX_TEAM_STATE="$SW" "$RT" ls --no-such-option >/dev/null 2>&1 </dev/null; then bad refused-ls-fails; else ok refused-ls-fails; fi
+if [ ! -e "$SW/undelivered.log" ] && [ -e "$SW/inbox/$SK/000000000000002-000001-x.msg" ]; then ok refused-ls-swept-nothing; else bad refused-ls-swept-nothing; fi
+check ls-sweeps-what-is-for-an-ended-process 0 env REX_TEAM_STATE="$SW" "$RT" ls;   has ended-inbox-warned '3 message\(s\) could never be delivered'
+if grep -q 'shown to nobody' "$SW/undelivered.log" 2>/dev/null; then ok handed-to-an-ended-process-written-down; else bad handed-to-an-ended-process-written-down; fi
+if grep -q 'never taken' "$SW/undelivered.log" 2>/dev/null; then ok left-for-an-ended-process-written-down; else bad left-for-an-ended-process-written-down; fi
+if grep -q 'for an earlier process with the same number' "$SW/undelivered.log" 2>/dev/null; then ok same-number-other-start-time-written-down; else bad same-number-other-start-time-written-down; fi
+if [ -s "$SW/inbox/$SK/reg.json" ]; then ok registration-never-removed; else bad registration-never-removed; fi
+if [ -e "$SW/inbox/$SK/000000000000003-000001-x.msg" ]; then ok file-for-a-live-process-left-alone; else bad file-for-a-live-process-left-alone; fi
+is only-that-file-is-left "$(ls "$SW/inbox/$SK" | wc -l | tr -d ' ')" "2"
+check ls-again-sweeps-nothing-twice 0 env REX_TEAM_STATE="$SW" "$RT" ls;   has still-three-in-the-log-not-six '3 message\(s\) could never be delivered'
+is one-line-each-in-the-log "$(grep -c . "$SW/undelivered.log" 2>/dev/null)" "3"
+# a state folder in which inbox is a link to somewhere else is refused before anything is read
+LK=$STATE/linked-state; mkdir -p "$LK/agents" "$LK/outbox" "$STATE/elsewhere"; ln -s "$STATE/elsewhere" "$LK/inbox"
+check ls-refuses-a-linked-inbox 1 env REX_TEAM_STATE="$LK" "$RT" ls;   has linked-inbox-refused 'nothing was read'
+if [ -z "$(ls -A "$STATE/elsewhere")" ]; then ok nothing-written-through-the-link; else bad nothing-written-through-the-link; fi
+# a relative state folder would be another folder in every working directory: refused
+check ls-refuses-a-relative-state 1 env REX_TEAM_STATE=relative/state "$RT" ls;   has relative-state-refused 'must be an absolute path'
+if [ -e relative ]; then bad relative-state-made-nothing; else ok relative-state-made-nothing; fi
+
+# ---- 18. the end
 check kill-all-final 0 "$RT" kill --all
 check ls-final 0 "$RT" ls;                  is nothing-left "$LAST" ""
 til outbox-empty-at-the-end 15 outbox_empty

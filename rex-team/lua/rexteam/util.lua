@@ -3,7 +3,7 @@
 -- actions. No globals; every function is a field of M.
 local M = {}
 
-M.VERSION = "0.4.0"
+M.VERSION = "0.5.0"
 M.TERM = "com.superlogical.terminal"
 M.SHELL = "com.superlogical.terminal.shell"
 M.MAX_CHILDREN = 10
@@ -126,6 +126,24 @@ function M.exists(path)
     return true
   end
   return false
+end
+
+-- Is something at this path? Asked without opening it (a file that cannot
+-- be opened is still there): os.rename(p, p) answers true when it is;
+-- nil and a message ending in "no such file or directory" when it or its
+-- folder is missing; nil and another message (permission denied) when the
+-- folder cannot be entered (probed on Rex 1.0.1, 4 Dec 2026; see
+-- runtime_test.lua). Returns true, false, or nil when it cannot be told.
+function M.present(path)
+  local ok, err = os.rename(path, path)
+  if ok then
+    return true
+  end
+  local e = tostring(err):lower()
+  if e:find("no such file or directory", 1, true) then
+    return false
+  end
+  return nil
 end
 
 -- A name no other writer uses: time, a per-process value and a counter.
