@@ -1,14 +1,17 @@
 #!/bin/bash
 # ==============================================================================
 #  Title        : rex-team tests: the inbox hook
-#  File         : run-hook.sh
+#  File         : rex-team/tests/run-hook.sh
 #  Description  : Runs hooks/inbox-hook the way Claude Code does: as a child of
 #                 a process whose name is "claude" (a shell that calls itself
 #                 so), with the hook event on stdin, and reads its exit status
 #                 and its stderr. A scratch state folder; needs no Rex pane.
-#  Author       : Sergio Farfan
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 2.1.0
 #  Created      : 2026-12-04
+#  Updated      : 2026-12-05
+#  License      : MIT (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash 3.2 or later  |  Python >= 3.9
 # ==============================================================================
 # Usage: tests/run-hook.sh [--keep]     prints "HOOK pass=N fail=M"; exit 1 on a failure

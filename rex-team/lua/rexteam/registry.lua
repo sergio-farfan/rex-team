@@ -1,3 +1,16 @@
+-- ==============================================================================
+--  Title        : rexteam.registry - who started which agent
+--  File         : rex-team/lua/rexteam/registry.lua
+--  Description  : One validated JSON record per agent pane, named after the pane's
+--                 block id.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-03
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
+-- ==============================================================================
 -- rexteam.registry: who started which agent. One JSON file per agent pane,
 -- named after the pane's block id, so parallel launches never write the same
 -- file. The files are the only source: a record that is not what rex-team

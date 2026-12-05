@@ -1,3 +1,16 @@
+-- ==============================================================================
+--  Title        : rexteam.outbox - messages that wait
+--  File         : rex-team/lua/rexteam/outbox.lua
+--  Description  : Keeps messages and notes that cannot be delivered yet as files,
+--                 in order, for the watcher to deliver.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-04
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
+-- ==============================================================================
 -- rexteam.outbox: messages and notes that could not be typed yet, because
 -- the pane they are for is waiting on a prompt. They are kept as files and
 -- typed by the watcher once that pane is no longer blocked, so a report is

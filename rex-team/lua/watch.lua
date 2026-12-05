@@ -1,3 +1,17 @@
+-- ==============================================================================
+--  Title        : rex-team watcher
+--  File         : rex-team/lua/watch.lua
+--  Description  : One long-running "rex do" script per state folder: notes a
+--                 parent about its children, delivers what waits in the outbox,
+--                 closes a closed parent's children and sweeps the registry.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-03
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
+-- ==============================================================================
 -- rex-team watcher: a long-running "rex do --all" script, started by any
 -- rex-team command that finds none alive. It
 --   * notes a parent when its child is blocked, in error, ends or is closed;

@@ -1,3 +1,16 @@
+-- ==============================================================================
+--  Title        : rexteam.inbox - messages through the Claude Code hook
+--  File         : rex-team/lua/rexteam/inbox.lua
+--  Description  : Leaves a message as a file in the pane's inbox folder, for the
+--                 session's hook to hand over. Nothing is typed.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-04
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
+-- ==============================================================================
 -- rexteam.inbox: a message for a Claude Code pane goes through its hook, not
 -- its keyboard. The hook (hooks/inbox-hook; Claude Code starts it at
 -- SessionStart and Stop, and after a tool call for rex-team children) waits

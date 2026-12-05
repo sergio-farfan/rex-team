@@ -1,13 +1,16 @@
 #!/bin/bash
 # ==============================================================================
 #  Title        : rex-team unit test runner
-#  File         : run-unit.sh
+#  File         : rex-team/tests/run-unit.sh
 #  Description  : Runs tests/unit/run.lua under Rex's Lua (rex do) against the copy
 #                 of rex-team this script lives in, with a fresh state folder
 #                 and a copy of the fixture templates (tests add their own).
-#  Author       : Sergio Farfan
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 2.0.0
 #  Created      : 2026-12-04
+#  Updated      : 2026-12-05
+#  License      : MIT (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash  |  rex (Rex CLI, Lua 5.1)
 # ==============================================================================
 # Usage: run-unit.sh        Exit: the exit code of the run (0 pass, 1 failures).

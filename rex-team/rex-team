@@ -1,14 +1,17 @@
 #!/bin/bash
 # ==============================================================================
 #  Title        : rex-team - Herdr-style agent teams for Rex
-#  File         : rex-team
+#  File         : rex-team/rex-team
 #  Description  : Starts named agents from role templates in Rex panes, lists and
 #                 waits on this pane's children (OSC 7501 status), passes guarded
 #                 messages between parent, children and peer siblings, reads and
 #                 closes children. A thin wrapper: the work is Lua run with "rex do".
-#  Author       : Sergio Farfan
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 0.5.0
 #  Created      : 2026-12-03
+#  Updated      : 2026-12-05
+#  License      : MIT (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash  |  Python >= 3.9  |  rex (Rex CLI, Lua 5.1)
 # ==============================================================================
 # Usage:

@@ -1,3 +1,17 @@
+-- ==============================================================================
+--  Title        : rexteam.agents - pane state and the typing gate
+--  File         : rex-team/lua/rexteam/agents.lua
+--  Description  : What an agent pane is doing, read from Rex (OSC 7501 program
+--                 status and the process table), and the one function that types
+--                 into a pane.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-03
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
+-- ==============================================================================
 -- rexteam.agents: what an agent pane is doing, read from Rex itself (OSC 7501
 -- program status and the terminal's process table), and the one function
 -- that types into a pane.

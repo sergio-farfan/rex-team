@@ -1,10 +1,14 @@
 -- ==============================================================================
 --  Title        : rex-team unit tests: outbox (messages that wait for a prompt to be answered)
---  File         : outbox_test.lua
+--  File         : rex-team/tests/unit/outbox_test.lua
 --  Description  : Lua 5.1, run by run.lua under "rex do" (tests/run-unit.sh).
---  Author       : Sergio Farfan
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 --  Version      : 2.0.0
 --  Created      : 2026-12-04
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
 -- ==============================================================================
 
 local outbox = require("rexteam.outbox")

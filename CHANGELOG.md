@@ -16,6 +16,7 @@ The inbox
 Smaller changes
 - The forged-tag check reads fullwidth and small-form signs and a list of other look-alike brackets as the ASCII signs, and allows a non-ASCII character anywhere inside a tag: as nothing between two letters, as white space where the tag has some, or in place of its hyphen. In 0.4.0 a no-break or zero-width space after `<` got a tag past it. It is a list of what is refused and not complete: letters that look like Latin ones and look-alike signs outside the list are not covered (README, limits). The Lua check and the hook's Python check share one vector file (`tests/vectors/forged.json`).
 - `send --file` and the default template folder are checked through links before anything is read. A relative `REX_TEAM_STATE` is refused.
+- Every script and module starts with a file header: title, path in the repository, description, author, version, the dates it was created and last changed, licence (MIT, see LICENSE), repository and runtime. Templates, the test vectors and the documents carry none: a template must begin with its front matter, and JSON has no comments.
 - `adopt` refuses an old pane whose foreground program Rex cannot name, that has an agent among that program's parents, or whose list of parents Rex leaves out.
 - `ls` looks again at `resumable` for a child that was at a dialog when it started, whose launch lost the queue, or that had no record yet.
 - A sibling that is no peer never makes a word ambiguous.

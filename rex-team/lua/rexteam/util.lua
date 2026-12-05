@@ -1,3 +1,16 @@
+-- ==============================================================================
+--  Title        : rexteam.util - shared helpers
+--  File         : rex-team/lua/rexteam/util.lua
+--  Description  : Small helpers shared by the rex-team commands. Holds the
+--                 version.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-03
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
+-- ==============================================================================
 -- rexteam.util: small helpers shared by the rex-team commands.
 -- Runs inside Rex's Lua 5.1: "rex do" scripts, and init.lua for the palette
 -- actions. No globals; every function is a field of M.

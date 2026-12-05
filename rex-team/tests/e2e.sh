@@ -1,16 +1,19 @@
 #!/bin/bash
 # ==============================================================================
 #  Title        : rex-team end-to-end test
-#  File         : e2e.sh
+#  File         : rex-team/tests/e2e.sh
 #  Description  : Runs as the program of a scratch Rex session's pane (started
 #                 by run-e2e.sh), so it is a real parent pane: rex-team types
 #                 reports and notes into it and this script reads them. The
 #                 children are fake agents (fake-agent.sh). Results go to $1.
 #                 Every wait polls up to a deadline; nothing depends on a
 #                 fixed sleep being long enough.
-#  Author       : Sergio Farfan
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 2.0.0
 #  Created      : 2026-12-03
+#  Updated      : 2026-12-05
+#  License      : MIT (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash 3.2 or later  |  python3  |  rex, inside a Rex pane
 # ==============================================================================
 # Usage: e2e.sh <result file> <state folder>      (run-e2e.sh calls it)

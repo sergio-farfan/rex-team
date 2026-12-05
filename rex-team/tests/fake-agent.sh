@@ -1,15 +1,18 @@
 #!/bin/bash
 # ==============================================================================
 #  Title        : rex-team test double: a fake agent
-#  File         : fake-agent.sh
+#  File         : rex-team/tests/fake-agent.sh
 #  Description  : Stands in for a coding agent in the rex-team tests. Reports
 #                 OSC 7501 states, reports to its parent with rex-team, then
 #                 does what each input line tells it (see the case below).
 #                 PASTE=1 turns on bracketed paste and joins a pasted message
 #                 into one input, its line ends shown as \n.
-#  Author       : Sergio Farfan
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 2.0.0
 #  Created      : 2026-12-03
+#  Updated      : 2026-12-05
+#  License      : MIT (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash 3.2 or later, inside a Rex pane
 # ==============================================================================
 st() { printf '\033]7501;state=%s:app=fake-agent\033\\' "$1"; }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ==============================================================================
 #  Title        : rex-team inbox hook for Claude Code
-#  File         : inbox_hook.py
+#  File         : rex-team/hooks/inbox_hook.py
 #  Description  : Hands rex-team messages to the Claude Code session of a Rex
 #                 pane as hook output, so that nothing is typed into its
 #                 terminal. The launcher next to this file starts it from the
@@ -11,9 +11,12 @@
 #                 Claude Code process is there it prints it and ends with
 #                 status 2, which wakes the session. Every other way out is
 #                 status 0.
-#  Author       : Sergio Farfan
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 0.5.0
 #  Created      : 2026-12-04
+#  Updated      : 2026-12-05
+#  License      : MIT (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : Python >= 3.9, macOS
 # ==============================================================================
 # Files, under <state>/inbox/ (state: REX_TEAM_STATE or ~/.local/state/rex-team):

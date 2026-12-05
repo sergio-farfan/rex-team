@@ -1,3 +1,17 @@
+-- ==============================================================================
+--  Title        : rexteam.spawn - start an agent or a program as a child
+--  File         : rex-team/lua/rexteam/spawn.lua
+--  Description  : Starts one child of a pane from a template or a command line,
+--                 with the launch queue and the hook settings file. Shared by the
+--                 rex-team command and the palette actions.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-03
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
+-- ==============================================================================
 -- rexteam.spawn: start one agent (or a plain program) as a child of a pane,
 -- and keep the watcher running. Shared by the rex-team CLI (rex do) and the
 -- palette actions in init.lua.

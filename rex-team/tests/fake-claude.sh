@@ -1,7 +1,7 @@
 #!/bin/bash
 # ==============================================================================
 #  Title        : rex-team test double: Claude Code with the inbox hook
-#  File         : fake-claude.sh
+#  File         : rex-team/tests/fake-claude.sh
 #  Description  : Stands in for a Claude Code session in the rex-team tests. The
 #                 template starts it with the process name "claude". It reports
 #                 OSC 7501 states and runs the inbox hook the way Claude Code
@@ -15,9 +15,12 @@
 #                 holds the seconds a turn takes (2 when it is not there);
 #                 work and idle set the state; while hold is there the hook is
 #                 not started again; stop ends the waiter that runs.
-#  Author       : Sergio Farfan
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 1.1.0
 #  Created      : 2026-12-04
+#  Updated      : 2026-12-05
+#  License      : MIT (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash 3.2 or later, inside a Rex pane
 # ==============================================================================
 st() { printf '\033]7501;state=%s:app=fake-claude\033\\' "$1"; }

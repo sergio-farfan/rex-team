@@ -1,3 +1,16 @@
+-- ==============================================================================
+--  Title        : rexteam.templates - agent roles
+--  File         : rex-team/lua/rexteam/templates.lua
+--  Description  : Reads role templates: Markdown files with front matter (name,
+--                 description, command) and the role's instructions.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-03
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
+-- ==============================================================================
 -- rexteam.templates: agent roles as Markdown files with front matter
 -- (name, description, command), the same shape herdr-core uses, kept in
 -- rex-team's own folder. The body is the role's instructions. In both,

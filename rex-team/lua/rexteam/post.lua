@@ -1,3 +1,17 @@
+-- ==============================================================================
+--  Title        : rexteam.post - the one way in for every message
+--  File         : rex-team/lua/rexteam/post.lua
+--  Description  : Decides the route. A pane whose registration names its Claude
+--                 Code process gets the inbox or the queue and is never typed
+--                 into; every other pane goes through the typing gate.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-04
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
+-- ==============================================================================
 -- rexteam.post: the one way in for every message and note. A pane whose
 -- Claude Code session has the inbox hook (its registration names the pane's
 -- foreground process) gets it through the hook or not at all: such a pane

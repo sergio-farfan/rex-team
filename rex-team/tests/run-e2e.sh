@@ -1,14 +1,17 @@
 #!/bin/bash
 # ==============================================================================
 #  Title        : rex-team end-to-end test runner
-#  File         : run-e2e.sh
+#  File         : rex-team/tests/run-e2e.sh
 #  Description  : Runs tests/e2e.sh in a scratch Rex session against the copy of
 #                 rex-team this script lives in. Each run gets a fresh state
 #                 folder; the output of each run is kept in e2e-run-<n>.txt.
 #                 Always closes the scratch session and the run's watcher.
-#  Author       : Sergio Farfan
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 1.0.0
 #  Created      : 2026-12-04
+#  Updated      : 2026-12-05
+#  License      : MIT (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash  |  python3  |  rex (must run inside a Rex pane)
 # ==============================================================================
 # Usage: run-e2e.sh [--repeat N] [--keep]

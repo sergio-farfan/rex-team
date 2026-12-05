@@ -1,3 +1,17 @@
+-- ==============================================================================
+--  Title        : rex-team commands
+--  File         : rex-team/lua/main.lua
+--  Description  : The commands of rex-team (spawn, ls, wait, send, read, kill,
+--                 adopt, whoami, templates, hooks, version), run with "rex do"
+--                 through the rex-team wrapper.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-03
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
+-- ==============================================================================
 -- rex-team: Herdr-style agent teams for Rex, run with "rex do" through the
 -- rex-team wrapper. Commands: spawn, ls, wait, send, read, kill, adopt,
 -- whoami, templates, version.

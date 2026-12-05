@@ -1,3 +1,16 @@
+-- ==============================================================================
+--  Title        : rexteam.message - what may be sent, and how it is wrapped
+--  File         : rex-team/lua/rexteam/message.lua
+--  Description  : Checks a message (size, forged tags) and builds the rex-team
+--                 tag around it. Pure functions.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-04
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
+-- ==============================================================================
 -- rexteam.message: what may be typed into another pane, and how it is wrapped.
 -- Pure functions, so they can be tested without a pane.
 local util = require("rexteam.util")

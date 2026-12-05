@@ -1,11 +1,15 @@
 -- ==============================================================================
 --  Title        : rex-team unit tests: harness
---  File         : run.lua
+--  File         : rex-team/tests/unit/run.lua
 --  Description  : Loads each test file and counts its assertions. Run by
 --                 tests/run-unit.sh under "rex do" (Rex's own Lua 5.1).
---  Author       : Sergio Farfan
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 --  Version      : 2.0.0
 --  Created      : 2026-12-04
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
 -- ==============================================================================
 
 -- The tests write and delete in the state folder, so it must be a scratch

@@ -1,15 +1,19 @@
 #!/bin/bash
 # ==============================================================================
 #  Title        : rex-team restart test
-#  File         : restart-test.sh
+#  File         : rex-team/tests/restart-test.sh
 #  Description  : Snapshots Rex sessions, the rex-team registry and each child's
 #                 resume record; stops and starts the Rex server; waits for
 #                 programs to come back; snapshots again and summarises.
 #                 RUN IT FROM macOS Terminal.app, NOT inside Rex: stopping the
 #                 server ends every program in every Rex pane.
-#  Author       : Sergio Farfan
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 1.0.2
 #  Created      : 2026-12-03
+#  Updated      : 2026-12-05
+#  License      : MIT (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/rex-team
+#  Runtime      : bash  |  rex (run from Terminal.app, outside Rex)
 # ==============================================================================
 # Usage: restart-test.sh [OUT_DIR]   (default: ./restart-<time>)
 set -u

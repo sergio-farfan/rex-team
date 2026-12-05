@@ -1,3 +1,16 @@
+-- ==============================================================================
+--  Title        : rexteam.actions - palette actions
+--  File         : rex-team/lua/rexteam/actions.lua
+--  Description  : Start, go to and close an agent from the Rex palette or a key.
+--                 Loaded by init.lua.
+--  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+--  Version      : 0.5.0
+--  Created      : 2026-12-03
+--  Updated      : 2026-12-05
+--  License      : MIT (see LICENSE)
+--  Repository   : https://github.com/sergio-farfan/rex-team
+--  Runtime      : Lua 5.1 in Rex's init.lua
+-- ==============================================================================
 -- rexteam.actions: palette actions for init.lua. Load from init.lua with:
 --   package.path = os.getenv("HOME") .. "/bin/rex/lua/?.lua;" .. package.path
 --   require("rexteam.actions")
