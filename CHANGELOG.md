@@ -3,6 +3,10 @@
 ## 0.6.0 - 2026-12-06
 The operator decides, not an agent. `adopt --force` and typing into an agent program that reports no state to Rex were the operator's by convention only: any agent could add `--force` or set `REX_TEAM_SILENT_OK`. `adopt --force` now asks for a click in the Rex app (a Rex dialog): no option, variable or file answers it. Typing into a program that reports no state to Rex is refused with no override at all: `REX_TEAM_SILENT_OK` is no longer read and there is no command that allows it. The palette's start and close actions always show their pickers. What this stops and what it does not is in the README's limits.
 
+
+Publishing
+- `rex-team/review-rules.md`: the code review rules the reviewer templates fall back to (from herdr-team 2.3), instead of a rules file only my own setup has. README install steps say where the code is expected (`~/bin/rex`) and create `~/bin`. `.gitignore` also ignores `*.log` and `.claude/settings.local.json`.
+
 The confirmation
 - New module `lua/rexteam/confirm.lua`: the fixed wording of the question, the check of an answer, and the command side of the question. The command calls the init.lua action `team_confirm` in the Rex server (`client.action`) with a random value (16 bytes from `/dev/urandom`) and the pane ids; it takes the reply only when `granted` is exactly true and the kind, the random value and the pane ids come back unchanged.
 - New action `team_confirm` ("Agents: Confirm (asked by the rex-team command)"). It checks the shape of its arguments and that the command's state folder is the server's, reads the registry and the panes itself, asks with `rex.ui.pick` (Cancel is the first row; 120 seconds), reads again after a yes, and answers. It changes nothing: the command does the step afterwards, after checking again. Names chosen at `spawn` appear only in a subtitle, without control characters, each cut to 24 characters and the line to 120.

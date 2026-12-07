@@ -62,7 +62,8 @@ Other spawn options: `--here` (split this pane instead of the agents tab),
    start one at a time (about 6 to 7 s each on an idle machine, up to 40 s):
    started together, Rex's hook missed their resume records.
 2. Model and effort: each template carries its own (medium by default; the
-   review tiers in `~/.claude/rules/code-review.md` decide which reviewer).
+   review tiers in `~/bin/rex/review-rules.md`, or your own rules file,
+   decide which reviewer).
    Pass `--model` / `--effort` to override; never let a child inherit xhigh.
 3. Wait with one `$R wait --timeout 540` per tool call (REPL) and end the call
    when it returns; reports arrive as the next input. Never sleep or poll.

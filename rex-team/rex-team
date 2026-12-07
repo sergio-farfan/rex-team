@@ -31,7 +31,7 @@
 #   rex-team hooks [--rearm]                 the Claude Code hook entries for the inbox, as JSON
 #   --json, before or after the command: machine-readable output
 # Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child needs attention.
-# Location: ~/bin/rex/ (local to this laptop, separate from ~/bin/herdr).
+# Location: ~/bin/rex/ (a link to the rex-team folder of the clone), apart from ~/bin/herdr.
 set -euo pipefail
 usage() { sed -n '/^# Usage:/,/^# Location:/p' "$0" | sed 's/^# \{0,1\}//'; }
 case "${1:-}" in

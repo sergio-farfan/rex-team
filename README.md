@@ -30,15 +30,18 @@ rex-team adds them on top of Rex's own commands and Lua API, the way
 | `rex-team/lua/watch.lua` | the watcher |
 | `rex-team/lua/rexteam/` | modules: util, registry (who started whom), agents (pane state and the one function that types), message (what may be typed), post (which way a message goes), inbox (the files the hook takes), outbox (messages that wait), templates, spawn, confirm (the operator's confirmation in the Rex app), actions (palette, and the actions behind the confirmation) |
 | `rex-team/hooks/` | `inbox-hook` (a bash launcher) and `inbox_hook.py`: the Claude Code hook that hands a pane's messages to its session |
+| `rex-team/review-rules.md` | the code review rules the reviewer templates fall back to |
 | `rex-team/templates/` | role templates (front matter: name, description, command; body: instructions; `{{rex-team}}` stands for the command's path) |
 | `rex-team/tests/` | `run-unit.sh` (the modules, under Rex's Lua), `run-e2e.sh` (a scratch Rex session with fake agents), `run-hook.sh` (the hook under a stand-in session), `restart-test.sh` (a real server stop and start, from outside Rex) |
 | `rex-team-skill/SKILL.md` | Claude Code skill: how to delegate with rex-team and treat its messages |
 
 ## Install
 
+The command, the skill and the tests expect the code at `~/bin/rex`: a link to the `rex-team` folder of your clone (the clone itself can live anywhere; `~/projects/git/rex-team` below).
+
 ```sh
 git clone https://github.com/sergio-farfan/rex-team ~/projects/git/rex-team
-ln -s ~/projects/git/rex-team/rex-team ~/bin/rex
+mkdir -p ~/bin && ln -s ~/projects/git/rex-team/rex-team ~/bin/rex
 mkdir -p ~/.claude/skills/rex-team && cp ~/projects/git/rex-team/rex-team-skill/SKILL.md ~/.claude/skills/rex-team/
 ```
 
@@ -50,7 +53,7 @@ local ok_rt, err_rt = pcall(require, "rexteam.actions")
 if not ok_rt then rex.log("warn", "rex-team actions not loaded: " .. tostring(err_rt)) end
 ```
 
-The templates name files from my own setup (`~/.claude/rules/code-review.md`); edit them to suit yours.
+The reviewer templates read code review rules: the ones the task names, else the repository's `.claude/rules/code-review.md`, else your own `~/.claude/rules/code-review.md`, else the rules rex-team ships, [`rex-team/review-rules.md`](rex-team/review-rules.md) (severity, origin, rounds, how much review a change gets; the same as herdr-team 2.3). Edit the templates to suit yours.
 
 The inbox hook for your own Claude Code sessions is optional (children get it with their launch). `rex-team hooks` prints two hook entries, for `SessionStart` and `Stop`; merge them into the `hooks` object of `~/.claude/settings.json`, next to the entries you already have. `rex-team hooks --rearm` prints a third, for `PostToolUse`, which costs one short process after every tool call and lets more than one message arrive during a turn. The hook does nothing outside a Rex pane and nothing inside Herdr. Without it, messages for your session are typed, as before. With it, your session is never typed into: a message that comes while it has no waiter (after Esc, until your next turn ends) waits.
 
@@ -62,7 +65,7 @@ The inbox hook for your own Claude Code sessions is optional (children get it wi
 - **Who may message whom.** A pane's parent, its own children, and siblings named as peers with `spawn --peers` (on either side). `read` and `kill` cover own children only. A word that fits two of them (two children, or a child and the parent or a peer) is refused, never guessed.
 - **Records are checked for shape.** A registry file that is not what rex-team writes (wrong pane for its file name, names with other characters, a field of the wrong type) is not used, and `ls` says so. What a well-formed record says (its parent, its name) is believed: the state folder is the only store.
 - **Adopting needs proof.** `adopt` takes over children only when they were started by an agent in the conversation the adopting pane now runs (the `claude --resume` id in Rex's resume record). For anything else, `adopt --force` asks the operator in the Rex app.
-- **The operator's yes is a click in the Rex app.** `adopt --force` asks the init.lua action `team_confirm` (through `client.action`), which shows a Rex dialog: fixed wording and the pane ids and counts it reads itself; names chosen at `spawn` appear only in a subtitle, without control characters and cut short. "Cancel" is the first row, so Return on the untouched list cancels; the question asks Rex to wait 120 seconds (how long it really waits is not yet verified with a person, see Limits). The only yes is the action's reply after a person chose the confirming row; no argument, option, environment variable or file answers it, and no file is written that could. The reply has to carry back the random value and the pane ids the command sent. The action only reads, asks and answers; the command does the step itself afterwards, after reading everything again (`adopt` moves exactly the children shown, and refuses when they changed while the question was open). A command whose state folder is not the server's gets no question: the dialog would describe another registry, so it is refused. `REX_TEAM_SILENT_OK` is no longer read (0.6.0); `send` warns when it is set, and nothing replaces it. A watcher that an older version started keeps the rules and the environment it was started with until the first rex-team command of this version replaces it (`watch.version`) and waits up to 10 seconds for its process to end (any command, `spawn` included, also when nothing is queued): run `rex-team ls` once after an update.
+- **The operator's yes is a click in the Rex app.** `adopt --force` asks the init.lua action `team_confirm` (through `client.action`), which shows a Rex dialog: fixed wording and the pane ids and counts it reads itself; names chosen at `spawn` appear only in a subtitle, without control characters and cut short. "Cancel" is the first row, so Return on the untouched list cancels; the question asks Rex to wait 120 seconds (an answer given after about 40 seconds was taken in a test with a person, see Limits). The only yes is the action's reply after a person chose the confirming row; no argument, option, environment variable or file answers it, and no file is written that could. The reply has to carry back the random value and the pane ids the command sent. The action only reads, asks and answers; the command does the step itself afterwards, after reading everything again (`adopt` moves exactly the children shown, and refuses when they changed while the question was open). A command whose state folder is not the server's gets no question: the dialog would describe another registry, so it is refused. `REX_TEAM_SILENT_OK` is no longer read (0.6.0); `send` warns when it is set, and nothing replaces it. A watcher that an older version started keeps the rules and the environment it was started with until the first rex-team command of this version replaces it (`watch.version`) and waits up to 10 seconds for its process to end (any command, `spawn` included, also when nothing is queued): run `rex-team ls` once after an update.
 - **Not Herdr's files.** A state or template folder that points into `~/bin/herdr`, `~/.config/herdr*`, `~/.local/state/herdr*` or `~/.codex` is refused before anything there is listed or opened: as written, through a link, in any letter case. So is a `send --file` path. The paths the watcher and the palette use are checked as written only.
 
 ## Requirements and limits

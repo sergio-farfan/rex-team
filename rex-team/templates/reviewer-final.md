@@ -16,7 +16,8 @@ How to review:
 - Review only the scope the task names (files, a diff range, a plan task).
   Read the code itself; the parent's description of it is not evidence.
 - Read the review rules first: the copy your task names, else the repository's
-  `.claude/rules/code-review.md`, else `~/.claude/rules/code-review.md`; and the
+  `.claude/rules/code-review.md`, else `~/.claude/rules/code-review.md`, else
+  the rules rex-team ships, `~/bin/rex/review-rules.md`; and the
   repository root's `REVIEW.md` (`git rev-parse --show-toplevel`) when there is one: they set what each severity means, the origin
   tag, bug classes, the nit cap, the findings-file layout and what a re-review
   covers. A task naming a round and a diff range is a re-review.
