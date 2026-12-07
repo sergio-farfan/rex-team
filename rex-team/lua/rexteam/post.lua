@@ -5,9 +5,9 @@
 --                 Code process gets the inbox or the queue and is never typed
 --                 into; every other pane goes through the typing gate.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.5.0
+--  Version      : 0.6.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -55,11 +55,20 @@ end
 -- The typing gate's guard, asked right before its last look at the pane's
 -- state and the paste: is a registration for the pane's foreground process
 -- there now, or can that not be told? The pane's process is read again
--- here, not taken from the first look. Returns a reason and a code, or nil.
-local function no_registration_now(block_id, late)
+-- here, not taken from the first look; when it is not the process the
+-- typing gate approved (expected_pid and expected_prog: a process id
+-- can stay while the program changes), nothing is written. Returns a reason
+-- and a code, or nil.
+local function no_registration_now(block_id, late, expected_pid, expected_prog)
   local proc = agents.process(block_id)
   if type(proc) ~= "table" or type(proc.foreground) ~= "table" or type(proc.foreground.pid) ~= "number" then
     return "the pane's process cannot be read, so it is not known whether its Claude Code session has registered its inbox", "unknown"
+  end
+  if expected_pid ~= nil and proc.foreground.pid ~= expected_pid then
+    return "the program in front changed while the message was on its way", "busy"
+  end
+  if expected_prog ~= nil and select(2, agents.agent_of(proc)) ~= expected_prog then
+    return "the program in front changed while the message was on its way", "busy"
   end
   local reg, why = inbox.live(block_id, proc)
   if why then
@@ -160,8 +169,8 @@ function M.deliver(block_id, entry, opts)
   -- may not have seen Claude Code, or its registration, that is there by
   -- the time of the paste.
   local o, late = copy(opts), {}
-  o.guard = function()
-    return no_registration_now(block_id, late)
+  o.guard = function(expected_pid, expected_prog)
+    return no_registration_now(block_id, late, expected_pid, expected_prog)
   end
   local ok, gwhy, code = agents.deliver(block_id, entry.body, o)
   if ok then

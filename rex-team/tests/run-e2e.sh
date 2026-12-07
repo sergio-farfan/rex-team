@@ -77,6 +77,7 @@ while [ "$n" -le "$REPEAT" ]; do
   OUT=$BASE/e2e-run-$n.txt
   : >"$OUT"
   mkdir -p "$ST/templates"
+  (cd "$ST" && pwd -P) >"$ST/.rex-team-test-scratch"   # the marker tests/adopt-apply.lua looks for: the folder's resolved path
   python3 -I -c '
 import os, sys
 src, dst, st, root, rt = sys.argv[1:6]

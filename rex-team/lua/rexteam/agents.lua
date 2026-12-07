@@ -5,9 +5,9 @@
 --                 status and the process table), and the one function that types
 --                 into a pane.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.5.0
+--  Version      : 0.6.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -33,6 +33,12 @@ function M.learn(block_id, session_id)
   if block_id and session_id then
     session_of[block_id] = session_id
   end
+end
+
+-- Forget a pane's session again (team_confirm: a session the caller sent
+-- that could not read the pane).
+function M.forget(block_id)
+  session_of[block_id] = nil
 end
 
 function M.session(block_id)
@@ -214,14 +220,21 @@ end
 -- The fourth value is the process record itself.
 function M.is_agent(block_id)
   local proc, err = M.process(block_id)
+  local agent, prog = M.agent_of(proc)
+  return agent, prog, (not agent) and err or nil, proc
+end
+
+-- Whether the foreground of a process read (agents.process) is a known
+-- agent, and its name (the first known one; else the first name).
+function M.agent_of(proc)
   local all = names(proc)
   local extra = util.split_list(os.getenv("REX_TEAM_EXTRA_AGENTS"))
   for _, n in ipairs(all) do
     if M.PROGRAMS[n] or util.contains(extra, n) then
-      return true, n, nil, proc
+      return true, n
     end
   end
-  return false, all[1], err, proc
+  return false, all[1]
 end
 
 -- The caller shows that it runs in the pane it names: the pane's foreground
@@ -262,21 +275,6 @@ function M.conversation(block_id)
   return nil
 end
 
--- Has the Claude Code now running in this pane started a session? Its Rex
--- hook writes a resume record when it does; before that (a login screen, the
--- first seconds of a start) Rex has none. The record must belong to the
--- pane's foreground process: one left by an earlier Claude Code in the same
--- pane does not count (probed 4 Dec 2026: owner.pid is the foreground pid).
-local function has_session(block_id, pid)
-  local rr = call("program_resume_records", block_id)
-  for _, r in ipairs((rr and rr.records) or {}) do
-    if pid ~= nil and type(r.owner) == "table" and r.owner.pid == pid then
-      return true
-    end
-  end
-  return false
-end
-
 local function paste_mode(block_id)
   local m, err = call("modes", block_id)
   if not m then
@@ -288,6 +286,11 @@ local function paste_mode(block_id)
     end
   end
   return false
+end
+
+-- The process id of a pane's foreground program, or nil.
+local function fg_pid(proc)
+  return type(proc) == "table" and type(proc.foreground) == "table" and proc.foreground.pid or nil
 end
 
 -- Why a pane in this state is not typed into: a reason and a code, or nil
@@ -310,17 +313,30 @@ end
 --     could answer it;
 --   * never into a pane whose state cannot be read, or that is not an agent;
 --   * never into a pane whose program reports no state to Rex, because a
---     prompt there cannot be seen: refused (code mute) unless the operator
---     lists the program in REX_TEAM_SILENT_OK. A program known to report
+--     prompt there cannot be seen: refused (code mute), always. Nothing
+--     allows it: no command, no question in the Rex app, no environment
+--     variable; no call goes to the Rex server. A program known to report
 --     (opts.reported, or Claude Code) that has none right now waits (code
---     silent): Claude Code until it has started its session, the others
---     until they report again; with opts.require_status, any pane;
+--     silent) until it reports a state; with opts.require_status, any pane.
+--     So no pane is typed into while it reports no state to Rex, Claude
+--     Code included (operator's decision of 6 December 2026, review finding
+--     C19; before, a Claude Code process with a matching resume record was
+--     typed into before it had reported a state);
+--   * what was eligible at the first look must be the same thing at the
+--     paste and at Enter: one check (still_eligible) runs directly before
+--     each write: the same program name
+--     and process id in front, the caller's guard, the state. Before the
+--     paste a refusal types nothing; before Enter it withholds Enter (code
+--     blocked_mid, except for a closed pane: gone);
 --   * the state is read once more directly before the paste, and again after
 --     it: Enter is pressed only when that last look reads a state and the
---     state is not blocked;
---   * opts.guard, when given, is called right before that last look: when it
---     returns a reason (and a code, else busy), nothing is typed.
---     post.deliver uses it to look at the inbox registration again.
+--     state is not blocked; a program that reported a state at the first
+--     look and reads "none" at the last is not typed into (code silent);
+--   * opts.guard, when given, is called in that check, before each write,
+--     right before the last look at the state: when it returns a reason (and
+--     a code, else busy), nothing more is typed. post.deliver uses it to
+--     look at the inbox registration again.
+-- Nothing comes between the last look at the state and a write.
 -- A prompt that appears between the look before the paste and the paste
 -- itself cannot be excluded with Rex's API. Returns true, or nil, a reason
 -- and a code: gone, unknown, blocked, silent, mute, not_agent, write,
@@ -340,17 +356,20 @@ function M.deliver(block_id, body, opts)
   if not agent then
     return nil, "it is running " .. tostring(prog or "nothing rex-team can read") .. ", not an agent", "not_agent"
   end
+  -- what is eligible now: this program and this process (it reports a state:
+  -- a pane that reports none is refused below)
+  local first = { prog = prog, pid = fg_pid(proc) }
+  if first.pid == nil then
+    return nil, "the process in front cannot be identified", "unknown"
+  end
   if state == "none" then
     if prog == "claude" then
-      local pid = proc and type(proc.foreground) == "table" and proc.foreground.pid or nil
-      if not has_session(block_id, pid) then
-        return nil, "Claude Code has not started its session there yet (it may be waiting on a dialog)", "silent"
-      end
-    elseif not util.contains(util.split_list(os.getenv("REX_TEAM_SILENT_OK")), prog) then
+      return nil, "Claude Code has not reported a state to Rex there yet (it may be starting or waiting on a dialog)", "silent"
+    else
       if opts.reported then
         return nil, prog .. " has reported no state since it started again", "silent"
       end
-      return nil, prog .. " reports no state to Rex, so rex-team cannot see whether it is at a prompt (the operator can allow it with REX_TEAM_SILENT_OK=" .. prog .. ")", "mute"
+      return nil, prog .. " reports no state to Rex, so rex-team does not type into it (it cannot see whether it is at a prompt)", "mute"
     end
   end
   local paste, perr = paste_mode(block_id)
@@ -365,19 +384,41 @@ function M.deliver(block_id, body, opts)
       return c == "\n" and " | " or " "
     end))
   end
-  -- the caller's guard (the inbox registration), then the last look at the
-  -- state, directly before the paste: nothing comes between that look and
-  -- the paste
-  if type(opts.guard) == "function" then
-    local stop, scode = opts.guard()
-    if stop then
-      return nil, tostring(stop), scode or "busy"
+  -- ONE check, called directly before the paste and again directly before
+  -- Enter, so that the two writes cannot be judged differently. In this
+  -- order: the program and process in front (the same name and process id
+  -- as at the first look),
+  -- the caller's guard (the inbox registration), the state. Its last two
+  -- reads are the guard and the state, and the write follows at once.
+  -- Returns nil, or a reason, a code and what refused: "own" (program,
+  -- a state that stopped being reported), "guard" or "state".
+  local function still_eligible()
+    local a, p, _, pr = M.is_agent(block_id)
+    if not a or p ~= first.prog or fg_pid(pr) ~= first.pid then
+      return "the program in front changed", "busy", "own"
     end
+    if type(opts.guard) == "function" then
+      local stop, scode = opts.guard(first.pid, first.prog)
+      if stop then
+        return tostring(stop), scode or "busy", "guard"
+      end
+    end
+    local st, _, e = M.status(block_id)
+    local w, c = refusal(st, e)
+    if w then
+      return w, c, "state", st
+    end
+    if st == "none" then
+      return first.prog .. " stopped reporting its state", "silent", "own"
+    end
+    return nil
   end
-  state, _, err = M.status(block_id)
-  why, code = refusal(state, err)
-  if why then
-    return nil, why, code
+  local stop, scode, what = still_eligible()
+  if stop then
+    if what == "own" then
+      stop = stop .. " while the message was on its way"
+    end
+    return nil, stop, scode
   end
   local ok, werr = call("write", block_id, { data = data })
   if not ok then
@@ -386,12 +427,16 @@ function M.deliver(block_id, body, opts)
   if rex.sleep then
     rex.sleep(0.3)
   end
-  -- Enter only on a state that was read and is not blocked
-  state = M.status(block_id)
-  if state == "gone" then
-    return nil, "its pane closed while the message was typed", "gone"
-  elseif state == "blocked" or state == "unknown" then
-    return nil, (state == "blocked" and "it became blocked" or "its state could not be read") .. " while the message was typed; Enter was not pressed", "blocked_mid"
+  -- Before Enter: the same check. Any refusal withholds Enter (blocked_mid:
+  -- the caller queues the whole message again).
+  local stop2, scode2, what2, st2 = still_eligible()
+  if stop2 then
+    if what2 == "state" and st2 == "gone" then
+      return nil, "its pane closed while the message was typed", "gone"
+    elseif what2 == "state" and (st2 == "blocked" or st2 == "unknown") then
+      return nil, (st2 == "blocked" and "it became blocked" or "its state could not be read") .. " while the message was typed; Enter was not pressed", "blocked_mid"
+    end
+    return nil, stop2 .. " while the message was typed; Enter was not pressed", "blocked_mid"
   end
   ok, werr = call("write", block_id, { data = "\r" })
   if not ok then

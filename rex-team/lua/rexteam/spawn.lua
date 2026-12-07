@@ -5,9 +5,9 @@
 --                 with the launch queue and the hook settings file. Shared by the
 --                 rex-team command and the palette actions.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.5.0
+--  Version      : 0.6.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -377,7 +377,7 @@ local function launch(p, full, parent_name, command, program, task, peers, queue
     util.fail("the registry could not be written (" .. tostring(perr) .. "); the new pane " .. util.short(block)
       .. (closed and " was closed" or (" could not be closed either (" .. tostring(cerr) .. "): close it by hand")))
   end
-  if not M.ensure_watcher() and os.getenv("REX_TEAM_NO_WATCH") ~= "1" then
+  if not M.tend_watcher() and os.getenv("REX_TEAM_NO_WATCH") ~= "1" then
     util.warn("the watcher could not be started: no notes about " .. full .. " until a rex-team command starts it (rex-team ls does)")
   end
   if queue then
@@ -529,22 +529,43 @@ end
 
 function M.watch_files()
   local dir = util.state_dir()
-  return { owner = dir .. "/watch.owner", beat = dir .. "/watch.beat", pid = dir .. "/watch.pid", log = dir .. "/watch.log" }
+  return { owner = dir .. "/watch.owner", beat = dir .. "/watch.beat", pid = dir .. "/watch.pid", log = dir .. "/watch.log", version = dir .. "/watch.version" }
+end
+
+-- Is the watcher in service one of this version? Pure reads: true only when
+-- its heartbeat is fresh (written in the last 20 seconds), watch.version's
+-- first word is this version and its second word is exactly the token in
+-- watch.owner. A watcher of an older version (which runs the code and the
+-- environment it was started with) writes no watch.version, or another one.
+function M.watcher_current()
+  local f = M.watch_files()
+  local beat = tonumber(util.read_file(f.beat) or "")
+  if not beat or os.time() - beat >= 20 then
+    return false
+  end
+  local ver = util.read_file(f.version) or ""
+  local v, tok = ver:match("^(%S+) (%S+)%s*$")
+  local owner = util.read_file(f.owner)
+  return v ~= nil and v == util.VERSION and tok == owner
 end
 
 -- Start the watcher (notes to parents, queued messages, children ending
--- with their parent) unless one is alive. Alive means it wrote its heartbeat
--- file in the last 20 seconds: no pid is trusted, so a pid reused after a
--- reboot cannot pass for a watcher. Several callers may start one at the
--- same moment; the watchers settle which one stays (see watch.lua).
+-- with their parent) unless one of this version is alive (watcher_current):
+-- its heartbeat is fresh, so no pid is trusted, and a pid reused after a
+-- reboot cannot pass for a watcher. A watcher of an older version is
+-- replaced: the new one writes watch.owner and the old one leaves ("another
+-- watcher took over"). Several callers may start one at the same moment;
+-- the watchers settle which one stays (see watch.lua).
 function M.ensure_watcher()
   if os.getenv("REX_TEAM_NO_WATCH") == "1" then
     return false
   end
-  local beat = tonumber(util.read_file(M.watch_files().beat) or "")
-  if beat and os.time() - beat < 20 then
+  if M.watcher_current() then
     return true
   end
+  -- The watcher it replaces, read BEFORE the new one starts (which rewrites
+  -- watch.owner and watch.pid).
+  local old = M.predecessor()
   util.ensure_dir(util.state_dir())
   local lib = util.root() .. "/lua"
   local env = {
@@ -553,7 +574,127 @@ function M.ensure_watcher()
     REX_TEAM_SWEEP_S = os.getenv("REX_TEAM_SWEEP_S") or false,
   }
   local h = rex.exec.start({ "rex", "do", lib .. "/watch.lua", "--all", "lib=" .. lib }, { detach = true, env = env, stdout = false, stderr = false })
+  if h ~= nil and old then
+    return true, old
+  end
+  if h == nil and old then
+    -- the older watcher stays in service under its old rules: say so
+    return false, "the watcher process could not be started", old
+  end
   return h ~= nil
+end
+
+-- The watcher, through one place (the rex-team command and spawn.launch):
+-- ensure_watcher, then, when it replaced a watcher of an older version,
+-- wait up to 10 seconds for that one to leave and say on stderr how it
+-- went; when the new one could not be started and an older one is still
+-- there, say that. It never ends that process itself. The wait and the
+-- lines only in a script (never in an action under the server's time
+-- limit). Returns whether a watcher of this version was started.
+function M.tend_watcher()
+  local started, why, old = M.ensure_watcher()
+  local say = function(msg)
+    if util.in_script() and io.stderr then
+      io.stderr:write("rex-team: " .. msg .. "\n")
+    elseif rex.log then
+      rex.log("warn", "rex-team: " .. msg)
+    end
+  end
+  if started == false and old then
+    say("could not start the " .. util.VERSION .. " watcher; the older watcher (pid " .. tostring(old.pid or "unknown") .. ") is still running under its old rules")
+    return false
+  end
+  if type(why) == "table" then
+    old = why
+  end
+  if started and old and util.in_script() then
+    local gone, how = M.await_retired(old, 10)
+    if gone and how == "unverified" then
+      say("replaced a watcher of an older version (its leaving line is in watch.log; its process could not be checked)")
+    elseif gone then
+      say("replaced a watcher of an older version")
+    elseif old.pid then
+      say("a watcher of an older version has not left yet (process " .. old.pid .. "); until it has, it delivers queued messages by its old rules. If 'ps -p " .. old.pid .. "' still shows rex do .../watch.lua, end it: kill " .. old.pid)
+    else
+      say("a watcher of an older version has not left yet (its process is not known); until it has, it delivers queued messages by its old rules. Look for rex do .../watch.lua in ps and end it")
+    end
+  end
+  return started
+end
+
+-- Is a process with this pid alive and running watch.lua?
+local function watch_process(pid)
+  local r = rex.exec({ "kill", "-0", pid })
+  if not (r and r.ok) then
+    return false
+  end
+  local ps = rex.exec({ "ps", "-o", "command=", "-p", pid })
+  local cmd = ps and ps.ok and tostring(ps.stdout or "") or ""
+  return cmd:find("watch.lua", 1, true) ~= nil
+end
+
+-- A watcher that may be in service, as { token, pid }: one with a fresh
+-- heartbeat, or one whose watch.pid names a live process that runs
+-- watch.lua, whatever the age of its heartbeat (a busy or stalled one).
+-- Nil when there is none. Not a test of its version (watcher_current).
+function M.predecessor()
+  local f = M.watch_files()
+  local token = (util.read_file(f.owner) or ""):match("^%s*(%S+)%s*$")
+  local pid = (util.read_file(f.pid) or ""):match("^%s*(%d+)%s*$")
+  local beat = tonumber(util.read_file(f.beat) or "")
+  if (beat and os.time() - beat < 20) or (pid and watch_process(pid)) then
+    return { token = token, pid = pid }
+  end
+  return nil
+end
+
+-- Has the watcher 'old' ({ token, pid }, from ensure_watcher) left? True
+-- when watch.log holds its leaving line, or its process id is known and no
+-- process has it any more. False when neither can be told.
+function M.retired(old)
+  if type(old) ~= "table" then
+    return false
+  end
+  if type(old.token) == "string" and old.token ~= "" then
+    local log = util.read_file(M.watch_files().log) or ""
+    if log:find("watcher " .. old.token .. " leaves", 1, true) then
+      return true
+    end
+  end
+  local pid = type(old.pid) == "string" and old.pid:match("^(%d+)$") or nil
+  if pid then
+    local r = rex.exec({ "kill", "-0", pid })
+    if r and r.ok == false then
+      return true
+    end
+  end
+  return false
+end
+
+-- Wait up to 'seconds' for the watcher 'old' to leave, looking every 0.25 s.
+-- When its process id is known, true only once no process has it (its
+-- leaving line alone is not enough: it is written just before the process
+-- ends). When it is not known, true on its leaving line in watch.log, with
+-- "unverified" as a second value. False at the limit.
+-- For the rex-team command only: never in an action (the palette's start
+-- action calls ensure_watcher inside the Rex server, under a time limit).
+function M.await_retired(old, seconds)
+  local deadline = os.time() + (seconds or 10)
+  local pid = type(old) == "table" and type(old.pid) == "string" and old.pid:match("^(%d+)$") or nil
+  while true do
+    if pid then
+      local r = rex.exec({ "kill", "-0", pid })
+      if r and r.ok == false then
+        return true
+      end
+    elseif M.retired(old) then
+      return true, "unverified"
+    end
+    if os.time() >= deadline then
+      return false
+    end
+    rex.sleep(0.25)
+  end
 end
 
 return M

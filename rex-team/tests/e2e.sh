@@ -11,7 +11,7 @@
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 2.0.0
 #  Created      : 2026-12-03
-#  Updated      : 2026-12-05
+#  Updated      : 2026-12-06
 #  License      : MIT (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash 3.2 or later  |  python3  |  rex, inside a Rex pane
@@ -110,7 +110,7 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
 stp idle   # this pane reports its state, as every pane rex-team types into must
 
 # ---- 1. the command line
-check version 0 "$RT" version;             has version-text '^rex-team 0\.5\.0$'
+check version 0 "$RT" version;             has version-text '^rex-team 0\.6\.0$'
 check help 0 "$RT" help;                   has help-text 'rex-team spawn'
 check no-args 2 "$RT"
 check unknown-command 2 "$RT" bogus
@@ -245,13 +245,17 @@ screen cmd-arguments-untouched 20 echoer 'ARGS: --json --all --cwd'
 check spawn-cat 0 "$RT" spawn cmd catter -- cat
 check send-nonagent 1 "$RT" send catter "must-not-be-typed";   has send-nonagent-text 'not an agent'
 # a program that counts as an agent but reports no state to Rex: a prompt
-# there could not be seen, so nothing is typed unless the operator allows it
+# there could not be seen, so nothing is typed, ever
 check spawn-mute 0 "$RT" spawn cmd mute -- bash -c 'IFS= read -r x; echo "mute got [$x]"; sleep 600'
 check send-mute 1 "$RT" send mute "must-not-be-typed-either";   has send-mute-text 'reports no state to Rex'
 has send-mute-says-nothing-typed 'Nothing was typed'
 check read-mute 0 "$RT" read mute;          hasnt mute-not-typed 'must-not-be-typed-either'
-check send-mute-allowed 0 env REX_TEAM_SILENT_OK=bash "$RT" send mute "typed-because-the-operator-allowed-it"
-screen mute-got-it-when-allowed 20 mute 'mute got \[.*typed-because-the-operator-allowed-it'
+# 0.6.0: nothing allows it: the variable is ignored (and says so), and there
+# is no "allow" command; no one can override the refusal
+check send-mute-env-ignored 1 env REX_TEAM_SILENT_OK=bash "$RT" send mute "typed-because-of-the-variable";   has send-mute-env-text 'reports no state to Rex'
+has silent-ok-warned 'REX_TEAM_SILENT_OK is no longer read \(0.6.0\): rex-team does not type into a program that reports no state to Rex'
+check allow-unknown-command 2 "$RT" allow mute;   has allow-unknown-text 'unknown command allow'
+check read-mute-again 0 "$RT" read mute;    hasnt mute-still-not-typed 'typed-because-of-the-variable|must-not-be-typed-either'
 check kill-mute 0 "$RT" kill mute
 check read-cat 0 "$RT" read catter;         hasnt nonagent-not-typed 'must-not-be-typed'
 check spawn-exit3 0 "$RT" spawn cmd failer -- bash -c 'exit 3'
@@ -327,7 +331,27 @@ check adopt-refused 1 "$RT" adopt "$P2";    has adopt-refused-text 'still runs a
 til second-parent-closed 40 pane_closed "$P2"
 # the fake parent has no conversation Rex records, so it cannot be shown to be the same one: the operator's --force
 check adopt-needs-proof 1 "$RT" adopt "$P2";         has adopt-needs-proof-text 'no recorded conversation'
-check adopt-allowed 0 "$RT" adopt "$P2" --force;     has adopt-text 'adopted .*keeper'
+has adopt-needs-proof-says-who 'only the operator can decide otherwise: adopt --force asks in the Rex app'
+# --force asks in the Rex app; with this state folder (not the server's) nothing is asked: refused.
+# The server may not have the action loaded yet: also refused, with another reason.
+check adopt-force-refused 1 "$RT" adopt "$P2" --force;   has adopt-force-refused-text 'not confirmed in the Rex app \((state|the Rex server does not have)'
+has adopt-force-refused-nothing 'Nothing was adopted'
+is keeper-not-adopted "$(field keeper parent)" "$P2"
+# the action's own reads, up to the question, run without a dialog: in a script-defined
+# action Rex answers "unsupported" at once (no app is asked)
+INIT=$STATE/init-scratch.lua
+printf 'package.path = "%s/lua/?.lua;" .. package.path\nrequire("rexteam.actions")\n' "$ROOT" >"$INIT"
+NONCE=0f1e2d3c4b5a69788796a5b4c3d2e1f0
+check confirm-reads-up-to-the-question 0 rex "do" "$INIT" --action team_confirm --json kind=adopt old="$P2" new="$REX_BLOCK" nonce=$NONCE state="$STATE"
+has confirm-not-granted '"granted": false'
+has confirm-unsupported '"why": "unsupported"'
+check confirm-other-state 0 rex "do" "$INIT" --action team_confirm --json kind=adopt old="$P2" new="$REX_BLOCK" nonce=$NONCE state="$STATE/elsewhere"
+has confirm-other-state-why '"why": "state"'
+check confirm-no-children 0 rex "do" "$INIT" --action team_confirm --json kind=adopt old=block:00000000-0000-4000-8000-0000000000f0 new="$REX_BLOCK" nonce=$NONCE state="$STATE"
+has confirm-no-children-why '"why": "no_children"'
+is keeper-still-not-adopted "$(field keeper parent)" "$P2"
+# what follows an adopt, with the children moved by the test helper (test code, not the command)
+check adopt-by-helper 0 rex "do" "$TESTS/adopt-apply.lua" lib="$ROOT/lua" old="$P2" new="$REX_BLOCK";   has adopt-helper-text 'adopted .*keeper'
 check ls-adopted 0 "$RT" ls;                has adopted-child-listed 'keeper'
 check kill-ambiguous 1 "$RT" kill twin;     has ambiguous-name-refused 'names more than one child'
 check kill-by-full-name 0 "$RT" kill "$P2NAME-twin"
@@ -339,7 +363,9 @@ check shell-parent 0 rex run --focus=false --json -- env $ENVS zsh -f -c '"$RT" 
 til stray-started 60 grep -q started "$STATE/stray.out"
 P3=$(field stray parent)
 check adopt-live-shell 1 "$RT" adopt "$P3";         has adopt-live-shell-text 'not started by an agent'
-check adopt-force 0 "$RT" adopt "$P3" --force;      has adopt-force-text 'adopted .*stray'
+check adopt-force-asks 1 "$RT" adopt "$P3" --force;   has adopt-force-asks-text 'not confirmed in the Rex app \((state|the Rex server does not have)'
+is stray-not-adopted "$(field stray parent)" "$P3"
+check adopt-stray-by-helper 0 rex "do" "$TESTS/adopt-apply.lua" lib="$ROOT/lua" old="$P3" new="$REX_BLOCK";   has adopt-stray-text 'adopted .*stray'
 check kill-stray 0 "$RT" kill stray
 
 # ---- 13. the watcher: one per state folder; it comes back; an old lock is cleared
@@ -366,6 +392,25 @@ til watcher-restarted 20 sh -c 'p=$(cat "$1/watch.pid" 2>/dev/null); [ -n "$p" ]
 til old-lock-cleared 20 test ! -e "$STATE/watch.lock"
 kill -0 "$SL" 2>/dev/null && ok old-lock-foreign-process-left-alone || bad old-lock-foreign-process-left-alone
 kill "$SL" 2>/dev/null
+# a watcher of another version is replaced by the next rex-team command
+# (0.6.0: an older watcher runs the code and environment it was started with)
+WP3=$(cat "$STATE/watch.pid" 2>/dev/null)
+til watcher-alive-before-the-version-change 15 kill -0 "$WP3"
+TO0=$(grep -c 'another watcher took over' "$STATE/watch.log" 2>/dev/null)
+echo "0.5.0 x" >"$STATE/watch.version"
+check ls-replaces-an-older-watcher 0 "$RT" ls
+dead "$WP3" && ok older-watcher-dead-when-the-command-returns || bad older-watcher-dead-when-the-command-returns
+has ls-says-it-replaced-the-older-watcher 'replaced a watcher of an older version'
+til older-watcher-replaced 20 sh -c 'p=$(cat "$1/watch.pid" 2>/dev/null); [ -n "$p" ] && [ "$p" != "$2" ] && kill -0 "$p"' sh "$STATE" "$WP3"
+til older-watcher-left 20 sh -c '[ "$(grep -c "another watcher took over" "$1/watch.log" 2>/dev/null)" -gt "$2" ]' sh "$STATE" "${TO0:-0}"
+til older-watcher-gone 20 dead "$WP3"
+# the watcher of this version names itself, and the next command leaves it in service
+VER=$("$RT" version | awk '{print $NF}')
+til watcher-version-names-its-owner 20 sh -c '[ -n "$2" ] && [ "$(cat "$1/watch.version" 2>/dev/null)" = "$2 $(cat "$1/watch.owner" 2>/dev/null)" ]' sh "$STATE" "$VER"
+WP4=$(cat "$STATE/watch.pid" 2>/dev/null)
+check ls-keeps-a-watcher-of-this-version 0 "$RT" ls
+sleep 3
+is watcher-of-this-version-stays "$(cat "$STATE/watch.pid" 2>/dev/null)" "$WP4"
 
 # ---- 14. the launch queue
 t0=$(date +%s)

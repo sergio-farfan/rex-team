@@ -5,7 +5,7 @@
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 --  Version      : 2.0.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -286,6 +286,67 @@ return function(t)
     end)
     t.eq(got, { "only:true" }, "an entry keeps its inbox-only mark")
     t.ok(util.exists(outbox.dir() .. "/000000000000006-000001-badonly.json.bad"), "a mark of the wrong type is a damaged entry")
+  end
+
+  -- H5 (C18): a kept entry keeps what the delivery learned about the
+  -- pane's inbox registration (post.deliver's fourth value)
+  do
+    rex.exec({ "rm", "-rf", outbox.dir() })
+    rex.exec({ "mkdir", "-p", outbox.dir() })
+    local function only_entry()
+      for _, f in ipairs(util.list_dir(outbox.dir())) do
+        if f:match("%.json$") then
+          return rex.json.decode(util.read_file(outbox.dir() .. "/" .. f))
+        end
+      end
+    end
+    local BORN = "Sat Dec 5 10:00:00 2026"
+    outbox.put({ to = A, to_name = "a", body = "learn a pid", from = "x", kind = "message" })
+    outbox.flush(function() return nil, "registered while typed", "blocked_mid", { pid = 4242, born = BORN } end)
+    local e1 = only_entry() or {}
+    t.eq({ e1.to_pid, e1.to_born, e1.inbox_only }, { 4242, BORN }, "H5: an unbound entry kept with a seen pid: bound to that process on disk")
+    outbox.flush(function() return nil, "another one", "busy", { pid = 5555, born = "Sun Dec 6 10:00:00 2026" } end)
+    local e2 = only_entry() or {}
+    t.eq({ e2.to_pid, e2.to_born, e2.inbox_only }, { 4242, BORN }, "H5: an entry already bound is not changed")
+    rex.exec({ "rm", "-rf", outbox.dir() })
+    rex.exec({ "mkdir", "-p", outbox.dir() })
+    outbox.put({ to = A, to_name = "a", body = "unread", from = "x", kind = "message" })
+    outbox.flush(function() return nil, "cannot be read", "write", { unread = true } end)
+    local e3 = only_entry() or {}
+    t.eq({ e3.to_pid, e3.to_born, e3.inbox_only }, { nil, nil, true }, "H5: kept with seen.unread: inbox-only on disk")
+    outbox.flush(function() return nil, "registered", "busy", { pid = 4242, born = BORN } end)
+    local e4 = only_entry() or {}
+    t.eq({ e4.to_pid, e4.inbox_only }, { nil, true }, "H5: an inbox-only entry is not changed")
+    rex.exec({ "rm", "-rf", outbox.dir() })
+    rex.exec({ "mkdir", "-p", outbox.dir() })
+    outbox.put({ to = A, to_name = "a", body = "plain", from = "x", kind = "message" })
+    outbox.flush(function() return nil, "at a prompt", "blocked" end)
+    local e5 = only_entry() or {}
+    t.eq({ e5.to_pid, e5.inbox_only }, {}, "H5: kept without a seen value: unbound as before")
+    -- J3 (C20): the binding cannot be written: kept queued, file unchanged, one line to the log callback
+    rex.exec({ "rm", "-rf", outbox.dir() })
+    rex.exec({ "mkdir", "-p", outbox.dir() })
+    outbox.put({ to = A, to_name = "a", body = "bind fails", from = "x", kind = "message" })
+    local before = util.read_file(outbox.dir() .. "/" .. (util.list_dir(outbox.dir())[1] or "")) 
+    local realw3 = util.write_file
+    util.write_file = function(p, s)
+      if p:match("/outbox/.*%.json$") then
+        return nil, "no room"
+      end
+      return realw3(p, s)
+    end
+    local J3 = { lines = {} }
+    local okj, jerr = pcall(function()
+      J3.left = outbox.flush(function() return nil, "registered while typed", "blocked_mid", { pid = 4242, born = BORN } end, nil, function(e, text)
+        J3.lines[#J3.lines + 1] = text
+      end)
+    end)
+    util.write_file = realw3
+    t.ok(okj, "J3 flush ran: " .. tostring(jerr))
+    t.eq(J3.left, 1, "J3: the entry stays queued")
+    t.eq(util.read_file(outbox.dir() .. "/" .. (util.list_dir(outbox.dir())[1] or "")), before, "J3: the file is unchanged")
+    t.eq(#J3.lines, 1, "J3: one line logged")
+    t.ok(tostring(J3.lines[1]):find("no room", 1, true) ~= nil, "J3: the line names the error")
   end
 
   rex.exec({ "rm", "-rf", outbox.dir(), outbox.undelivered_path(), util.state_dir() .. "/outbox.pending", util.state_dir() .. "/outbox.flushing" })

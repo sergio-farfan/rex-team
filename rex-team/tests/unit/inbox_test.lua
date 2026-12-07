@@ -5,7 +5,7 @@
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 --  Version      : 1.0.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -358,6 +358,54 @@ return function(t)
     inbox.beating, inbox.hand = real2.beating, real2.hand
     t.ok(okr, "the checks with files on disk ran to the end: " .. tostring(rerr))
     util.write_file(regp, rex.json.encode(R))
+
+    -- H1 (C14): the guard's own read of the process in front must be the
+    -- process the typing gate approved; another one: nothing written then
+    os.remove(regp)
+    local realH = { is_agent = agents.is_agent, process = agents.process, status = agents.status, call = rex.block.call }
+    local H = {}
+    agents.is_agent = function() return true, "codex", nil, { foreground = { pid = 7 } } end
+    agents.status = function() return "idle" end
+    agents.process = function()
+      H.n = H.n + 1
+      return { foreground = { pid = H.pids[math.min(H.n, #H.pids)], name = (H.progs or {})[math.min(H.n, #(H.progs or {}))] or "codex" } }
+    end
+    rex.block.call = function(_, method)
+      if method == "modes" then
+        return { modes = { { name = "bracketed_paste", set = true } } }
+      elseif method == "write" then
+        H.writes = H.writes + 1
+        return true
+      end
+      return nil, "not stubbed: " .. tostring(method)
+    end
+    local okh, herr = pcall(function()
+      H.n, H.writes, H.pids = 0, 0, { 8 }
+      H.before = { post.deliver(P, { body = "t" }, {}) }
+      H.before_writes = H.writes
+      H.n, H.writes, H.pids = 0, 0, { 7, 8 }
+      H.enter = { post.deliver(P, { body = "t" }, {}) }
+      H.enter_writes = H.writes
+      H.n, H.writes, H.pids = 0, 0, { 7 }
+      H.same = { post.deliver(P, { body = "t" }, {}) }
+      H.same_writes = H.writes
+      -- J4 (C21): the same process id, another program
+      H.n, H.writes, H.pids, H.progs = 0, 0, { 7 }, { "opencode" }
+      H.otherp = { post.deliver(P, { body = "t" }, {}) }
+      H.otherp_writes = H.writes
+      H.n, H.writes, H.pids, H.progs = 0, 0, { 7, 7 }, { "codex", "opencode" }
+      H.otherp2 = { post.deliver(P, { body = "t" }, {}) }
+      H.otherp2_writes = H.writes
+      H.progs = nil
+    end)
+    agents.is_agent, agents.process, agents.status, rex.block.call = realH.is_agent, realH.process, realH.status, realH.call
+    t.ok(okh, "the H1 checks ran: " .. tostring(herr))
+    t.eq({ H.before and H.before[3], H.before_writes }, { "busy", 0 }, "H1: the guard reads another process before the paste: nothing typed")
+    t.ok(tostring(H.before and H.before[2]):find("program in front changed", 1, true) ~= nil, "H1: and says so (" .. tostring(H.before and H.before[2]) .. ")")
+    t.eq({ H.enter and H.enter[3], H.enter_writes }, { "blocked_mid", 1 }, "H1: the guard reads another process before Enter: the text only, Enter withheld")
+    t.eq({ H.same and H.same[1], H.same_writes }, { true, 2 }, "H1: the same process at both reads: typed")
+    t.eq({ H.otherp and H.otherp[3], H.otherp_writes }, { "busy", 0 }, "J4: the guard reads the same pid but another program before the paste: nothing typed")
+    t.eq({ H.otherp2 and H.otherp2[3], H.otherp2_writes }, { "blocked_mid", 1 }, "J4: the same before Enter: the text only, Enter withheld")
   end
 
   -- the hook entries for a settings file

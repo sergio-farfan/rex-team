@@ -3,9 +3,9 @@
 --  File         : rex-team/tests/unit/registry_test.lua
 --  Description  : Lua 5.1, run by run.lua under "rex do" (tests/run-unit.sh).
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 2.0.0
+--  Version      : 2.1.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -177,6 +177,97 @@ return function(t)
   os.remove(registry.dir() .. "/00000000-0000-4000-8000-000000000b01.json")
   registry.remove(A)
   registry.refresh()
+
+  -- adoptable and adopt (0.6.0): the children of an old parent that are not
+  -- being closed and are not the new parent or above it; adopt moves only
+  -- the records that still belong to the old parent and are not being closed
+  do
+    local OLD = "block:0a0a0a0a-0000-4000-8000-0000000000a0"
+    local NEW = "block:0b0b0b0b-0000-4000-8000-0000000000b0"
+    local OTHER = "block:0c0c0c0c-0000-4000-8000-0000000000c0"
+    local K1 = "block:0d0d0d0d-0000-4000-8000-0000000000d1"
+    local K2 = "block:0d0d0d0d-0000-4000-8000-0000000000d2"
+    local K3 = "block:0d0d0d0d-0000-4000-8000-0000000000d3"
+    registry.put(rec(K1, "ka", OLD, 1))
+    registry.put(rec(K2, "kb", OLD, 2, { closing = 9 }))
+    registry.put(rec(K3, "kc", OTHER, 3))
+    registry.put(rec(NEW, "newp", OLD, 4)) -- the adopting pane is itself a child of OLD
+    t.eq(names(registry.adoptable(OLD, NEW)), { "ka" }, "adoptable: not the one being closed, not the adopting pane")
+    t.ok(registry.above(NEW)[OLD] == true and registry.above(NEW)[NEW] == true, "above: the pane and its parent")
+    local moved = registry.adopt({ K1, registry.get(K2), K3 }, OLD, { parent = OTHER, parent_name = "q1", parent_session = SES, parent_conversation = "conv-1" })
+    t.eq(moved, { "p1-ka" }, "adopt moves only what still belongs to the old parent and is not being closed")
+    local k1 = registry.get(K1)
+    t.eq({ k1.parent, k1.parent_name, k1.adopted_from, k1.parent_was_agent, k1.parent_conversation, k1.parent_session }, { OTHER, "q1", OLD, true, "conv-1", SES }, "the moved record names its new parent")
+    t.eq(registry.get(K2).parent, OLD, "the record being closed keeps its parent")
+    t.eq(registry.get(K3).parent, OTHER, "a record of another parent is not touched")
+    t.eq(registry.get(K3).adopted_from, nil, "and not marked as adopted")
+    t.eq(registry.adopt({ K1 }, OLD, { parent = NEW, parent_name = "q2" }), {}, "a record adopted meanwhile is not moved again")
+    -- F6: a write that fails is reported with its name; the others still move
+    do
+      registry.put(rec(K1, "ka", OLD, 1))
+      registry.put(rec(K3, "kc", OLD, 3))
+      local real_put = registry.put
+      local P = {}
+      registry.put = function(r)
+        if r.block_id == K3 then
+          return nil, "disk full (stub)"
+        end
+        return real_put(r)
+      end
+      local okp, perr = pcall(function()
+        P.moved, P.failed = registry.adopt({ K1, registry.get(K3) }, OLD, { parent = OTHER, parent_name = "q1", parent_session = SES })
+      end)
+      registry.put = real_put
+      t.ok(okp, "the failed-write check ran: " .. tostring(perr))
+      t.eq(P.moved, { "p1-ka" }, "the record that could be written moved")
+      t.eq(P.failed, { { name = "p1-kc", err = "disk full (stub)" } }, "the one whose write failed is named, with the error")
+      t.eq(registry.get(K3).parent, OLD, "and keeps the old parent")
+    end
+    -- H2 (C15): still_ok is asked before each write; a reason stops the loop
+    do
+      registry.put(rec(K1, "ka", OLD, 1))
+      registry.put(rec(K2, "kb", OLD, 2))
+      registry.put(rec(K3, "kc", OLD, 3))
+      local Z = { asked = 0 }
+      local okz, zerr = pcall(function()
+        Z.moved, Z.failed = registry.adopt({ registry.get(K1), registry.get(K2), registry.get(K3) }, OLD, { parent = OTHER, parent_name = "q1", parent_session = SES }, function()
+          Z.asked = Z.asked + 1
+          if Z.asked >= 2 then
+            return "the adopting pane closed or cannot be read"
+          end
+          return nil
+        end)
+      end)
+      t.ok(okz, "the still_ok check ran: " .. tostring(zerr))
+      t.eq(Z.moved, { "p1-ka" }, "still_ok refusing before the second write: one moved")
+      t.eq(Z.failed, { { name = "p1-kb", err = "the adopting pane closed or cannot be read" }, { name = "p1-kc", err = "the adopting pane closed or cannot be read" } }, "the two not written are named, with the reason")
+      t.eq(Z.asked, 2, "still_ok is not asked again after it refused")
+      t.eq({ registry.get(K1).parent, registry.get(K2).parent, registry.get(K3).parent }, { OTHER, OLD, OLD }, "on disk: the first moved, the other two keep the old parent")
+      t.eq({ registry.get(K2).adopted_from, registry.get(K3).adopted_from }, {}, "and are not marked as adopted")
+    end
+    -- J1 (C15): still_ok gets each record in turn; a refusal on the second
+    -- child's own state leaves it and the rest with the old parent
+    do
+      registry.put(rec(K1, "ka", OLD, 1))
+      registry.put(rec(K2, "kb", OLD, 2))
+      registry.put(rec(K3, "kc", OLD, 3))
+      local seen = {}
+      local moved2, failed2 = registry.adopt({ registry.get(K1), registry.get(K2), registry.get(K3) }, OLD, { parent = OTHER, parent_name = "q1", parent_session = SES }, function(r)
+        seen[#seen + 1] = r.block_id
+        if r.block_id == K2 then
+          return "the child's pane closed or cannot be read"
+        end
+        return nil
+      end)
+      t.eq(seen, { K1, K2 }, "still_ok sees each record in turn, and stops at the refusal")
+      t.eq(moved2, { "p1-ka" }, "only the first moved")
+      t.eq(#failed2, 2, "the refused child and the one after it are named")
+      t.eq({ registry.get(K1).parent, registry.get(K2).parent, registry.get(K3).parent }, { OTHER, OLD, OLD }, "the second and third keep the old parent")
+    end
+    for _, id in ipairs({ K1, K2, K3, NEW }) do
+      registry.remove(id)
+    end
+  end
 
   rex.exec({ "rm", "-rf", registry.dir() })
   registry.refresh()

@@ -5,9 +5,9 @@
 --                 parent about its children, delivers what waits in the outbox,
 --                 closes a closed parent's children and sweeps the registry.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.5.0
+--  Version      : 0.6.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -87,17 +87,19 @@ end
 local function flush()
   local left, still = outbox.flush(function(e)
     agents.learn(e.to, e.to_session)
-    local ok, why, code = post.deliver(e.to, { body = e.body, parts = e.parts, to_pid = e.to_pid, to_born = e.to_born, inbox_only = e.inbox_only }, { require_status = e.require_status == true, reported = reported(e.to), wait = 0.5 })
+    local ok, why, code, seen = post.deliver(e.to, { body = e.body, parts = e.parts, to_pid = e.to_pid, to_born = e.to_born, inbox_only = e.inbox_only }, { require_status = e.require_status == true, reported = reported(e.to), wait = 0.5 })
     if ok then
       S.told[e.to] = nil
     elseif outbox.GRACE[code] and S.told[e.to] ~= why then
       S.told[e.to] = why
       log("info", "queued " .. tostring(e.kind) .. " for " .. tostring(e.to_name) .. " not delivered yet: " .. tostring(why))
     end
-    return ok, why, code
+    return ok, why, code, seen
   end, function(e, why)
     S.told[e.to] = nil
     log("info", "gave up on a queued " .. tostring(e.kind) .. " for " .. tostring(e.to_name) .. " (written to undelivered.log): " .. tostring(why))
+  end, function(e, text)
+    log("error", "queued " .. tostring(e.kind) .. " for " .. tostring(e.to_name) .. ": " .. tostring(text))
   end)
   S.waiting = still
   return left
@@ -352,6 +354,16 @@ do
   end
 end
 util.write_file(files.owner, token)
+-- which version holds watch.owner: an older watcher is replaced by the next
+-- rex-team command (spawn.watcher_current). Written only while watch.owner
+-- still holds this watcher's token (read back), so a watcher that has
+-- already lost the start does not write over the winner's version. What is
+-- left: a loser that stops for more than a second between that read and its
+-- write; the winner writes the file again after a second (below), and at
+-- worst the next command starts one unneeded replacement.
+if mine() then
+  util.write_file(files.version, util.VERSION .. " " .. token)
+end
 util.write_file(files.beat, tostring(os.time()))
 
 -- Several watchers may have started at the same moment: the last one to
@@ -361,6 +373,9 @@ rex.after(1, function()
     rex.stop(0) -- another watcher started at the same moment and stays
   end
   S.active = true
+  -- the watcher that stays writes its version again (two that started at the
+  -- same moment may have written watch.owner and watch.version in another order)
+  util.write_file(files.version, util.VERSION .. " " .. token)
   -- only the watcher that stays writes its pid (for the operator and the tests; nothing trusts it)
   local r = rex.exec({ "sh", "-c", "echo $PPID" })
   local pid = r and r.ok and (r.stdout:match("%d+") or "") or ""

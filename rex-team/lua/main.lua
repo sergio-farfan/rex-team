@@ -1,20 +1,20 @@
 -- ==============================================================================
 --  Title        : rex-team commands
 --  File         : rex-team/lua/main.lua
---  Description  : The commands of rex-team (spawn, ls, wait, send, read, kill,
---                 adopt, whoami, templates, hooks, version), run with "rex do"
+--  Description  : The commands of rex-team (spawn, ls, wait, send, read,
+--                 kill, adopt, whoami, templates, hooks, version), run with "rex do"
 --                 through the rex-team wrapper.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.5.0
+--  Version      : 0.6.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
 -- ==============================================================================
 -- rex-team: Herdr-style agent teams for Rex, run with "rex do" through the
--- rex-team wrapper. Commands: spawn, ls, wait, send, read, kill, adopt,
--- whoami, templates, version.
+-- rex-team wrapper. Commands: spawn, ls, wait, send, read, kill,
+-- adopt, whoami, templates, hooks, version.
 package.path = rex.args.lib .. "/?.lua;" .. package.path
 
 local util = require("rexteam.util")
@@ -26,6 +26,7 @@ local outbox = require("rexteam.outbox")
 local inbox = require("rexteam.inbox")
 local post = require("rexteam.post")
 local spawn = require("rexteam.spawn")
+local confirm = require("rexteam.confirm")
 
 local argv = rex.args.argv or {}
 local me = rex.block_id
@@ -113,9 +114,18 @@ local function parse(spec, text)
   return opts, rest
 end
 
--- The caller is checked before anything else happens; only then is the
--- watcher looked after (a server restart ends it).
-local function need_me()
+-- The watcher, through one place: spawn.ensure_watcher starts one unless
+-- one of this version is in service. When it replaced a watcher of an older
+-- version (which delivers by its old rules), this command waits up to 10
+-- seconds for that one to leave and says on stderr how it went. It never
+-- ends that process itself.
+local function look_after_watcher()
+  return spawn.tend_watcher()
+end
+
+-- The caller check alone: this pane is the caller's and the caller runs in
+-- it. It never waits.
+local function check_me()
   if not me then
     util.usage("REX_BLOCK is not set: run rex-team inside a Rex pane")
   end
@@ -124,8 +134,17 @@ local function need_me()
   if not ok then
     util.fail(err)
   end
-  if registry.count() > 0 or outbox.pending() then
-    pcall(spawn.ensure_watcher)
+  return me
+end
+
+-- The caller is checked before anything else happens; only then is the
+-- watcher looked after (a server restart ends it): when there is work for
+-- one, or a watcher that is not of this version is alive (it is replaced
+-- and waited for here, so that spawn's own start finds the current one).
+local function need_me()
+  check_me()
+  if registry.count() > 0 or outbox.pending() or (not spawn.watcher_current() and spawn.predecessor()) then
+    pcall(look_after_watcher)
   end
   return me
 end
@@ -321,21 +340,20 @@ end
 -- adopted. Never while the old pane still runs an agent or cannot be read.
 -- Otherwise allowed when the children were started by an agent there, in the
 -- conversation this pane now runs (Claude Code's "claude --resume" id, the
--- only identity Rex records). --force is for the operator (typed by hand):
--- it skips those two checks, for children with no recorded conversation.
+-- only identity Rex records). --force is for the operator: it skips those
+-- two checks, for children with no recorded conversation, and only after the
+-- operator has confirmed it in the Rex app (confirm.ask, the init.lua action
+-- team_confirm). No option, variable or file stands in for that answer.
 function commands.adopt()
   local opts, rest = parse({ force = "switch" })
   need_me()
-  -- this pane and the panes above it are never adopted (no pane becomes its own ancestor)
-  local above, at, depth = { [me] = true }, registry.get(me), 0
-  while at and depth < 50 do
-    above[at.parent] = true
-    at = registry.get(at.parent)
-    depth = depth + 1
-  end
+  -- this pane and the panes above it are never adopted (no pane becomes its
+  -- own ancestor), nor a child that is being closed: the same children as
+  -- registry.adoptable, which the confirmation in the Rex app counts
+  local above = registry.above(me)
   local groups, order = {}, {}
   for _, rec in ipairs(registry.all()) do
-    if rec.parent ~= me and not above[rec.block_id] then
+    if rec.parent ~= me and not above[rec.block_id] and not rec.closing then
       if not groups[rec.parent] then
         groups[rec.parent] = { parent = rec.parent, name = rec.parent_name, kids = {} }
         order[#order + 1] = groups[rec.parent]
@@ -374,19 +392,19 @@ function commands.adopt()
       -- own: started by an agent, in the conversation this pane now runs.
       for _, k in ipairs(g.kids) do
         if k.parent_was_agent ~= true then
-          return false, k.name .. " was not started by an agent there (the operator can add --force)"
+          return false, k.name .. " was not started by an agent there (only the operator can decide otherwise: adopt --force asks in the Rex app)"
         end
         local theirs = k.parent_conversation
         if not theirs then
-          return false, k.name .. " has no recorded conversation, so this pane cannot show it is the same one (the operator can add --force)"
+          return false, k.name .. " has no recorded conversation, so this pane cannot show it is the same one (only the operator can decide otherwise: adopt --force asks in the Rex app)"
         end
         if conv.mine == nil then
           conv.mine = agents.conversation(me) or false
         end
         if not conv.mine then
-          return false, "this pane has no resume record yet, so it cannot show it is the same conversation: try again in a minute (the operator can add --force)"
+          return false, "this pane has no resume record yet, so it cannot show it is the same conversation: try again in a minute (only the operator can decide otherwise: adopt --force asks in the Rex app)"
         elseif conv.mine ~= theirs then
-          return false, k.name .. " was started by another conversation (the operator can add --force)"
+          return false, k.name .. " was started by another conversation (only the operator can decide otherwise: adopt --force asks in the Rex app)"
         end
       end
     end
@@ -418,29 +436,84 @@ function commands.adopt()
   if not ok then
     util.fail("refused: " .. g.name .. ": " .. why)
   end
-  local myname = my_name()
-  if conv.mine == nil then
-    conv.mine = agents.conversation(me) or false
-  end
-  local moved = {}
-  for _, k in ipairs(g.kids) do
-    -- change the record as it is on disk now, and only if it still belongs to the old parent
-    local rec = registry.update(k.block_id, function(r)
-      if r.parent ~= g.parent or r.closing then
-        return false -- adopted by someone else meanwhile, or being closed
+  local myname
+  if not opts.force then
+    if conv.mine == nil then
+      conv.mine = agents.conversation(me) or false
+    end
+    myname = my_name()
+  else
+    -- Only a person's click in the Rex app answers this; then everything is
+    -- read and checked again, and exactly the children shown are adopted.
+    local function ids(list)
+      local out = {}
+      for _, k in ipairs(list) do
+        out[#out + 1] = k.block_id
       end
-      r.adopted_from = g.parent
-      r.parent = me
-      r.parent_name = myname
-      r.parent_session = rex.session_id
-      r.parent_was_agent = true
-      r.parent_conversation = conv.mine or nil
-    end)
-    if rec and rec.parent == me then
-      moved[#moved + 1] = rec.name
+      return out
+    end
+    local seen = ids(g.kids)
+    local reply, cwhy = confirm.ask("adopt", { old = g.parent, new = me })
+    if not reply then
+      util.fail("refused: " .. g.name .. ": not confirmed in the Rex app (" .. tostring(cwhy) .. "). Nothing was adopted.")
+    end
+    -- this pane's own facts for the records, read after the answer
+    conv.mine = agents.conversation(me) or false
+    myname = my_name()
+    -- fresh reads: the children (each must be readable), the old pane ...
+    registry.refresh()
+    g.kids = registry.adoptable(g.parent, me)
+    local now = ids(g.kids)
+    local unsure = false
+    for _, k in ipairs(g.kids) do
+      local kst = agents.status(k.block_id)
+      if kst == "gone" or kst == "unknown" then
+        unsure = true
+      end
+    end
+    if unsure or not confirm.same_children(now, reply.kids, seen) then
+      util.fail("refused: " .. g.name .. ": its children changed or cannot be read while the question was open. Nothing was adopted.")
+    end
+    ok, why = verdict(g)
+    if not ok then
+      util.fail("refused: " .. g.name .. ": " .. why .. ". Nothing was adopted.")
+    end
+    -- ... and last the caller and this pane, directly before the writes
+    -- (check_me never waits; the watcher is looked after once they are done)
+    check_me()
+    local mine_now = agents.status(me)
+    if mine_now == "gone" or mine_now == "unknown" then
+      util.fail("refused: " .. g.name .. ": this pane cannot be read any more. Nothing was adopted.")
     end
   end
-  spawn.ensure_watcher()
+  -- this pane is read again before each record write: once it has closed
+  -- or cannot be read, the children not yet moved stay with the old parent
+  local function still_ok(rec)
+    local st = agents.status(me)
+    if st == "gone" or st == "unknown" then
+      return "the adopting pane closed or cannot be read"
+    end
+    local okc = pcall(check_me)
+    if not okc then
+      return "the adopting pane no longer passes the caller check"
+    end
+    local kst = agents.status(rec.block_id)
+    if kst == "gone" or kst == "unknown" then
+      return "the child's pane closed or cannot be read"
+    end
+    return nil
+  end
+  local moved, failed = registry.adopt(g.kids, g.parent, {
+    parent = me, parent_name = myname, parent_session = rex.session_id, parent_conversation = conv.mine or nil,
+  }, still_ok)
+  look_after_watcher()
+  if #failed > 0 then
+    local left = {}
+    for _, f in ipairs(failed) do
+      left[#left + 1] = f.name .. " (" .. tostring(f.err) .. ")"
+    end
+    util.fail("adopted " .. (#moved > 0 and table.concat(moved, ", ") or "none") .. "; left with the old parent: " .. table.concat(left, ", "))
+  end
   say(#moved > 0 and ("adopted " .. table.concat(moved, ", ")) or "nothing adopted")
   return out({ adopted = moved, from = g.parent })
 end
@@ -596,39 +669,12 @@ function commands.wait()
   end
 end
 
--- send <to> <text...> | send <to> --file <path>: to = parent, a child, or a
--- peer sibling (same parent, named with --peers on either side).
-function commands.send()
-  local opts, rest = parse({ file = "value" }, true)
-  local to = table.remove(rest, 1)
-  local file = opts.file
-  if file and #rest > 0 then
-    util.usage("send takes either text or --file <path>, not both")
-  end
-  if not to or (not file and #rest == 0) then
-    util.usage('usage: rex-team send <parent|name> "<text>"   or   rex-team send <parent|name> --file <path>')
-  end
-  need_me() -- the caller is checked before any file is opened
-  local text
-  if file then
-    local path = util.not_herdr(abs(file), "--file")
-    -- the wrapper has followed links and looked at where the path really
-    -- leads; what is read is that place, not the path as written
-    local real = rex.args.file_real
-    if rex.args.file_arg ~= file or type(real) ~= "string" or real == "" then
-      util.fail("the --file path could not be checked for links, so it was not read (" .. path .. ")")
-    end
-    util.not_herdr(real, "--file (through a link)")
-    text = util.read_file(real) or util.fail("cannot read " .. path)
-  else
-    text = table.concat(rest, " ")
-  end
-  if text == "" then
-    util.usage('usage: rex-team send <parent|name> "<text>"   or   rex-team send <parent|name> --file <path>')
-  end
+-- Who "to" names for send: the parent, one of this pane's children,
+-- or a peer sibling. A word that fits more than one of them is never guessed
+-- at. Returns the target (a record, or { block_id, name } for the parent),
+-- this pane's name and its own record.
+local function resolve(to)
   local my, myrec = my_name()
-  -- Who "to" names: the parent, one of this pane's children, or a peer
-  -- sibling. A word that fits more than one of them is never guessed at.
   local found = {}
   local full_id = to:match("^block:[%x%-]+$") ~= nil
   if to == "parent" or (myrec and (to == myrec.parent or to == myrec.parent_name)) then
@@ -688,6 +734,50 @@ function commands.send()
   if found[1].sibling and not (util.contains(myrec.peers, target.short_name) or util.contains(target.peers, myrec.short_name)) then
     util.fail("refused: " .. target.name .. " is a sibling but not a peer (the parent names peers with spawn --peers)")
   end
+  return target, my, myrec
+end
+
+-- REX_TEAM_SILENT_OK allowed typing into a program that reports no state
+-- before 0.6.0; nothing reads it now.
+local function warn_silent_ok()
+  local v = os.getenv("REX_TEAM_SILENT_OK")
+  if v and v ~= "" then
+    util.warn("REX_TEAM_SILENT_OK is no longer read (0.6.0): rex-team does not type into a program that reports no state to Rex")
+  end
+end
+
+-- send <to> <text...> | send <to> --file <path>: to = parent, a child, or a
+-- peer sibling (same parent, named with --peers on either side).
+function commands.send()
+  local opts, rest = parse({ file = "value" }, true)
+  local to = table.remove(rest, 1)
+  local file = opts.file
+  if file and #rest > 0 then
+    util.usage("send takes either text or --file <path>, not both")
+  end
+  if not to or (not file and #rest == 0) then
+    util.usage('usage: rex-team send <parent|name> "<text>"   or   rex-team send <parent|name> --file <path>')
+  end
+  need_me() -- the caller is checked before any file is opened
+  warn_silent_ok()
+  local text
+  if file then
+    local path = util.not_herdr(abs(file), "--file")
+    -- the wrapper has followed links and looked at where the path really
+    -- leads; what is read is that place, not the path as written
+    local real = rex.args.file_real
+    if rex.args.file_arg ~= file or type(real) ~= "string" or real == "" then
+      util.fail("the --file path could not be checked for links, so it was not read (" .. path .. ")")
+    end
+    util.not_herdr(real, "--file (through a link)")
+    text = util.read_file(real) or util.fail("cannot read " .. path)
+  else
+    text = table.concat(rest, " ")
+  end
+  if text == "" then
+    util.usage('usage: rex-team send <parent|name> "<text>"   or   rex-team send <parent|name> --file <path>')
+  end
+  local target, my = resolve(to)
   local clean, why = message.check(text)
   if not clean then
     util.fail("refused: " .. why)
@@ -740,7 +830,7 @@ function commands.send()
     if not put then
       util.fail("not delivered: " .. target.name .. ": " .. reason .. "; and it could not be queued (" .. tostring(perr) .. ")")
     end
-    if not spawn.ensure_watcher() then
+    if not look_after_watcher() then
       util.warn("the message is queued, but the watcher that delivers it could not be started; the next rex-team command tries again")
     end
     queued = true

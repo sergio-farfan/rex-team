@@ -7,9 +7,9 @@
 #                 messages between parent, children and peer siblings, reads and
 #                 closes children. A thin wrapper: the work is Lua run with "rex do".
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
-#  Version      : 0.5.0
+#  Version      : 0.6.0
 #  Created      : 2026-12-03
-#  Updated      : 2026-12-05
+#  Updated      : 2026-12-06
 #  License      : MIT (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash  |  Python >= 3.9  |  rex (Rex CLI, Lua 5.1)
@@ -26,6 +26,7 @@
 #   rex-team read <name> [--lines N]
 #   rex-team kill <name> | kill --all
 #   rex-team adopt [<old pane>] [--force]    take over the children of a pane that no longer runs an agent
+#                                            (--force asks the operator in the Rex app)
 #   rex-team whoami | templates | version
 #   rex-team hooks [--rearm]                 the Claude Code hook entries for the inbox, as JSON
 #   --json, before or after the command: machine-readable output
@@ -145,4 +146,21 @@ if file_arg is not None:
     out["file_arg"], out["file_real"] = file_arg, file_real
 print(json.dumps(out))
 ' "$DIR/lua" "$$" "$PWD" "$@")
+# adopt --force waits for the operator's answer in the Rex app, up to 120
+# seconds (lua/rexteam/confirm.lua): it gets a longer limit than
+# rex's default 10 s limit on each connection and nonstreaming request. The
+# other commands keep it.
+# The command is found as an argument that is exactly that word, anywhere before
+# a "--" word, because options may stand before the command. A child that is
+# named adopt only gets the longer limit as well.
+LIMIT=""
+for a in "$@"; do
+  case "$a" in
+    --) break ;;
+    adopt) LIMIT=180s; break ;;
+  esac
+done
+if [ -n "$LIMIT" ]; then
+  exec rex --timeout "$LIMIT" "do" "$DIR/lua/main.lua" --args - <<<"$PAYLOAD"
+fi
 exec rex "do" "$DIR/lua/main.lua" --args - <<<"$PAYLOAD"

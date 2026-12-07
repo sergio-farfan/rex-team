@@ -4,7 +4,7 @@
 --  Description  : Small helpers shared by the rex-team commands. Holds the
 --                 version.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.5.0
+--  Version      : 0.6.0
 --  Created      : 2026-12-03
 --  Updated      : 2026-12-05
 --  License      : MIT (see LICENSE)
@@ -16,7 +16,7 @@
 -- actions. No globals; every function is a field of M.
 local M = {}
 
-M.VERSION = "0.5.0"
+M.VERSION = "0.6.0"
 M.TERM = "com.superlogical.terminal"
 M.SHELL = "com.superlogical.terminal.shell"
 M.MAX_CHILDREN = 10

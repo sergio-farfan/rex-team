@@ -4,9 +4,9 @@
 --  Description  : One validated JSON record per agent pane, named after the pane's
 --                 block id.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.5.0
+--  Version      : 0.6.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -243,6 +243,77 @@ function M.match(list, who)
     return nil, "ambiguous", hits
   end
   return nil
+end
+
+-- The panes adopt never takes children from: this pane and the panes above
+-- it (no pane becomes its own ancestor). A set of block ids.
+function M.above(pane)
+  local above, depth = { [pane] = true }, 0
+  local at = M.get(pane)
+  while at and depth < 50 do
+    above[at.parent] = true
+    at = M.get(at.parent)
+    depth = depth + 1
+  end
+  return above
+end
+
+-- The children of 'old' that 'new' could adopt: their parent is 'old', they
+-- are not being closed, and none is 'new' or a pane above it. The one
+-- definition used by the adopt command and by the team_confirm action, so
+-- both count the same children. Oldest first.
+function M.adoptable(old, new)
+  local above = M.above(new)
+  local out = {}
+  for _, rec in ipairs(M.all()) do
+    if rec.parent == old and not rec.closing and not above[rec.block_id] then
+      out[#out + 1] = rec
+    end
+  end
+  return out
+end
+
+-- Move the given children (records or block ids) from 'from' to the parent
+-- in 'fields' (parent, parent_name, parent_session, parent_conversation).
+-- Each record is changed as it is on disk now, and only when it still
+-- belongs to 'from' and is not being closed. Returns the names moved, and
+-- a list of { name, err } for the records whose write failed or that
+-- still_ok (optional, asked before each write) stopped (they keep the old
+-- parent).
+function M.adopt(kids, from, fields, still_ok)
+  local moved, failed = {}, {}
+  kids = kids or {}
+  for i, k in ipairs(kids) do
+    local id = type(k) == "table" and k.block_id or k
+    -- still_ok, when given, is asked before each write: a reason stops the
+    -- loop, and this record and the ones after it stay with the old parent
+    -- (it gets the record about to be written, as it is on disk now)
+    local stop = type(still_ok) == "function" and still_ok(type(k) == "table" and (M.get(id) or k) or M.get(id) or { block_id = id }) or nil
+    if stop then
+      for j = i, #kids do
+        local kj = kids[j]
+        failed[#failed + 1] = { name = type(kj) == "table" and kj.name or tostring(kj), err = tostring(stop) }
+      end
+      break
+    end
+    local rec, err = M.update(id, function(r)
+      if r.parent ~= from or r.closing then
+        return false -- adopted by someone else meanwhile, or being closed
+      end
+      r.adopted_from = from
+      r.parent = fields.parent
+      r.parent_name = fields.parent_name
+      r.parent_session = fields.parent_session
+      r.parent_was_agent = true
+      r.parent_conversation = fields.parent_conversation
+    end)
+    if rec and rec.parent == fields.parent and rec.adopted_from == from then
+      moved[#moved + 1] = rec.name
+    elseif not rec and err then
+      failed[#failed + 1] = { name = type(k) == "table" and k.name or tostring(id), err = tostring(err) }
+    end
+  end
+  return moved, failed
 end
 
 return M

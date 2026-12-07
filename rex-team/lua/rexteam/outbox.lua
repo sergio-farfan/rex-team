@@ -4,9 +4,9 @@
 --  Description  : Keeps messages and notes that cannot be delivered yet as files,
 --                 in order, for the watcher to deliver.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.5.0
+--  Version      : 0.6.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -179,10 +179,12 @@ end
 
 -- Try every queued message, oldest first; a pane keeps its order (once one
 -- of its messages cannot go, the later ones wait). deliver(entry) returns
--- true, or nil, a reason and a code; gave_up(entry, why), when given, hears
+-- true, or nil, a reason, a code and optionally post.deliver's fourth value
+-- (the registration it decided on, bound to a kept entry); gave_up(entry, why), when given, hears
 -- of each message written to the undelivered log. Returns how many are
--- still queued and the set of panes they wait for.
-function M.flush(deliver, gave_up)
+-- still queued and the set of panes they wait for. problem(entry, text), when
+-- given, hears of an entry kept because its binding could not be written.
+function M.flush(deliver, gave_up, problem)
   -- The marker goes before the folder is listed: a message queued while
   -- this runs sets it again, so it is never left behind with no marker.
   util.write_file(flushing(), tostring(os.time()))
@@ -217,9 +219,32 @@ function M.flush(deliver, gave_up)
     elseif waiting[e.to] then
       left = left + 1
     else
-      local ok, why, code = deliver(e)
+      local ok, why, code, seen = deliver(e)
       local grace = M.GRACE[code]
-      if ok then
+      local held = false
+      -- what the delivery learned about the pane's inbox registration is
+      -- kept with an entry that is not bound yet, as send binds one
+      if not ok and M.may_wait(code) and type(seen) == "table" and (seen.pid ~= nil or seen.unread)
+        and e.to_pid == nil and e.to_born == nil and not e.inbox_only then
+        local bound = { require("rexteam.post").addressee(e.to, true, seen) }
+        local copy = {}
+        for k, v in pairs(e) do
+          copy[k] = v
+        end
+        copy.to_pid, copy.to_born, copy.inbox_only = bound[1], bound[2], bound[3]
+        local wrote, werr = util.write_file(path, rex.json.encode(copy, { indent = true }))
+        if not wrote then
+          held = true
+          if problem then
+            problem(e, "its binding to the process seen could not be written (" .. tostring(werr) .. "); kept queued unchanged")
+          end
+        else
+          e.to_pid, e.to_born, e.inbox_only = bound[1], bound[2], bound[3]
+        end
+      end
+      if held then
+        keep(e)
+      elseif ok then
         os.remove(path)
       elseif not M.may_wait(code) then
         drop(path, e, why)

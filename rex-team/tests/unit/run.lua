@@ -24,9 +24,20 @@ do
 end
 
 package.path = rex.args.lib .. "/?.lua;" .. package.path
+local util = require("rexteam.util")
+
+-- The guard binds to the folder the runner made (tests/scratch.lua): the
+-- marker holds that folder's resolved path, and the registry lies inside it.
+do
+  local why = dofile(util.root() .. "/tests/scratch.lua")(util.state_dir(), os.getenv("REX_TEAM_TEMPLATES") or "")
+  if why then
+    io.stderr:write("run the unit tests with tests/run-unit.sh (" .. why .. ")\n")
+    rex.stop(2)
+  end
+end
 local dir = rex.args.dir
 
-local FILES = { "util_test", "message_test", "templates_test", "registry_test", "agents_test", "outbox_test", "inbox_test", "runtime_test" }
+local FILES = { "util_test", "message_test", "templates_test", "registry_test", "agents_test", "confirm_test", "actions_test", "watcher_test", "guard_test", "outbox_test", "inbox_test", "runtime_test" }
 
 -- The counters live in a table, not in plain locals: in Rex's Lua an error
 -- caught by pcall cuts the link between this chunk's locals and the closures

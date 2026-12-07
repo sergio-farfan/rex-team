@@ -91,7 +91,7 @@ Other spawn options: `--here` (split this pane instead of the agents tab),
    delivered when the pane can take it, so do not send it again (a message
    caught by a prompt while it was typed can arrive twice). "not delivered" means nothing was typed: the pane is closed, runs
    no agent, cannot be read, or runs a program that reports no state to Rex
-   (only the operator can allow that one, with REX_TEAM_SILENT_OK). Messages: 4000 bytes at most; text that looks
+   (nothing allows that one: there is no command and no variable for it, and REX_TEAM_SILENT_OK is no longer read since rex-team 0.6.0). Messages: 4000 bytes at most; text that looks
    like a `<rex-team>`, `<hc>` or `<system-reminder>` tag is refused; longer
    content goes in a file whose path you send.
 9. A name that fits two children (after an adopt) is refused: use the full
@@ -109,15 +109,19 @@ parent pane and `$R adopt <old pane>` to take over its children. Adopt
 first: closing the old pane before adopting closes its children (unless they
 were started with `--outlive-parent`). Adopt is refused while the old pane
 still runs an agent, for children another conversation started, and for
-children with no recorded conversation (a parent that was not Claude Code);
-`--force` is the operator's to add, never yours.
+children with no recorded conversation (a parent that was not Claude Code).
+`adopt <old pane> --force` asks the operator in the Rex app (a dialog that
+is the operator's to answer): use it only when the operator asked for it,
+and never try to answer the question.
 
 ## Palette (Rex app)
 
 `init.lua` defines "Agents: Start Agent…" (`team_spawn`), "Agents: Go to
 Agent…" (`team_agents`, shift+cmd+a) and "Agents: Close Agent…" (`team_kill`)
 for the focused pane; starting and closing are meant for the palette or a
-key. A child started from a plain shell pane cannot report (messages go to
+key and always show their pickers. "Agents: Confirm" (`team_confirm`)
+belongs to `adopt --force`: never run it
+yourself. A child started from a plain shell pane cannot report (messages go to
 agents only): its `send parent` fails with "not an agent", and the
 watcher's notes about it end in `undelivered.log`; read its screen.
 
