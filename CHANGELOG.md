@@ -6,6 +6,7 @@ The operator decides, not an agent. `adopt --force` and typing into an agent pro
 
 Publishing
 - `rex-team/review-rules.md`: the code review rules the reviewer templates fall back to (from herdr-team 2.3), instead of a rules file only my own setup has. README install steps say where the code is expected (`~/bin/rex`) and create `~/bin`. `.gitignore` also ignores `*.log` and `.claude/settings.local.json`.
+- README: a command reference (the wrapper's usage) and how to call the command without PATH; `hooks --rearm` prints all three entries; the version line and the date of the restart test.
 
 The confirmation
 - New module `lua/rexteam/confirm.lua`: the fixed wording of the question, the check of an answer, and the command side of the question. The command calls the init.lua action `team_confirm` in the Rex server (`client.action`) with a random value (16 bytes from `/dev/urandom`) and the pane ids; it takes the reply only when `granted` is exactly true and the kind, the random value and the pane ids come back unchanged.

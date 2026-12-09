@@ -1,6 +1,6 @@
 # rex-team
 
-Herdr-style agent teams for [Rex](https://www.superlogical.com/rex/), in Lua.
+Herdr-style agent teams for [Rex](https://www.superlogical.com/rex/), in Lua. Version 0.6.0 (6 December 2026); see [CHANGELOG.md](CHANGELOG.md).
 
 Rex gives you sessions, panes, `rex run`, `rex send`, `rex capture`, events
 and a Lua API, but no saved agent setups and no parent and child agents.
@@ -19,7 +19,32 @@ rex-team adds them on top of Rex's own commands and Lua API, the way
 | Children end with their parent | the watcher closes them when the parent's pane closes (`--outlive-parent` to keep one) |
 | Slow commands without blocking yourself | `rex-team spawn cmd <name> -- <program>`, then `rex-team wait`; the pane stays for its output and exit status |
 | The operator decides, not an agent | `adopt --force` asks the operator in the Rex app; no option, variable or file answers the question. Typing into an agent program that reports no state is refused, always: there is no way to allow it (what that stops and what not: limits, below) |
-| Come back after a restart | Rex's own resume rules: Rex starts a Claude Code child again from the resume record (OSC 7577) that Claude Code's Rex hook writes. `spawn` waits for that record and warns when it is missing or not trusted. Pane ids and the registry survive, the watcher starts again, and `rex-team adopt` moves the children when the parent came back in another pane (tested with a real server stop and start on 0.3.0) |
+| Come back after a restart | Rex's own resume rules: Rex starts a Claude Code child again from the resume record (OSC 7577) that Claude Code's Rex hook writes. `spawn` waits for that record and warns when it is missing or not trusted. Pane ids and the registry survive, the watcher starts again, and `rex-team adopt` moves the children when the parent came back in another pane (tested with a real server stop and start on 4 December 2026) |
+
+## Commands
+
+`~/bin/rex` is not on your PATH: call `~/bin/rex/rex-team`, or add an alias (`alias rex-team=~/bin/rex/rex-team`). The examples write `rex-team`.
+
+```text
+  rex-team spawn [--cwd DIR] [--model M] [--effort E] [--peers a,b] [--here]
+                 [--outlive-parent] [--dry-run] <template> <name> "<task>"
+  rex-team spawn [--cwd DIR] [--here] [--outlive-parent] cmd <name> -- <program> [args...]
+  rex-team ls [--all]                      this pane's children (--all: everyone's)
+  rex-team wait [--any] [--ignore-blocked] [--timeout S]
+                 --any: return as soon as one child that was working during this call stops
+  rex-team send <parent|name> "<text>"     one short line
+  rex-team send <parent|name> --file PATH  anything longer, or with quotes, backticks or $
+  rex-team read <name> [--lines N]
+  rex-team kill <name> | kill --all
+  rex-team adopt [<old pane>] [--force]    take over the children of a pane that no longer runs an agent
+                                           (--force asks the operator in the Rex app)
+  rex-team whoami | templates | version
+  rex-team hooks [--rearm]                 the Claude Code hook entries for the inbox, as JSON
+  --json, before or after the command: machine-readable output
+Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child needs attention.
+```
+
+Options may stand anywhere before a `--` word. `spawn` refuses a launch without a task; at most 10 live children per parent.
 
 ## Layout
 
@@ -55,7 +80,7 @@ if not ok_rt then rex.log("warn", "rex-team actions not loaded: " .. tostring(er
 
 The reviewer templates read code review rules: the ones the task names, else the repository's `.claude/rules/code-review.md`, else your own `~/.claude/rules/code-review.md`, else the rules rex-team ships, [`rex-team/review-rules.md`](rex-team/review-rules.md) (severity, origin, rounds, how much review a change gets; the same as herdr-team 2.3). Edit the templates to suit yours.
 
-The inbox hook for your own Claude Code sessions is optional (children get it with their launch). `rex-team hooks` prints two hook entries, for `SessionStart` and `Stop`; merge them into the `hooks` object of `~/.claude/settings.json`, next to the entries you already have. `rex-team hooks --rearm` prints a third, for `PostToolUse`, which costs one short process after every tool call and lets more than one message arrive during a turn. The hook does nothing outside a Rex pane and nothing inside Herdr. Without it, messages for your session are typed, as before. With it, your session is never typed into: a message that comes while it has no waiter (after Esc, until your next turn ends) waits.
+The inbox hook for your own Claude Code sessions is optional (children get it with their launch). `rex-team hooks` prints two hook entries, for `SessionStart` and `Stop`; merge them into the `hooks` object of `~/.claude/settings.json`, next to the entries you already have. `rex-team hooks --rearm` prints all three entries, the same two plus one for `PostToolUse` (use it instead of the plain output, not on top of it), which costs one short process after every tool call and lets more than one message arrive during a turn. The hook does nothing outside a Rex pane and nothing inside Herdr. Without it, messages for your session are typed, as before. With it, your session is never typed into: a message that comes while it has no waiter (after Esc, until your next turn ends) waits.
 
 ## The rules it keeps
 
