@@ -485,7 +485,7 @@ function M.spawn(p)
       if pg:match("([^/]+)$") ~= "claude" then
         util.fail("--profile sets a Claude Code child's environment; the template " .. p.kind .. " runs " .. pg)
       end
-      templates.apply_profile(command, pr, p.model ~= nil)
+      templates.apply_profile(command, pr, p.model ~= nil, p.effort ~= nil)
     end
     -- a Claude Code child takes messages through the inbox hook, given for this launch only
     local prog = command[templates.program_index(command)] or ""

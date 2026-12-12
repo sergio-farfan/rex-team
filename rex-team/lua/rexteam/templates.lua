@@ -98,7 +98,10 @@ end
 -- on the command line (ps, rex-team spawn --dry-run), so a profile never
 -- holds a secret: a credential-like key (a _-separated part of its name is
 -- KEY, APIKEY, TOKEN, SECRET, PASSWORD or PASSWD) is refused unless its value
--- is empty, "none" or "not-needed".
+-- is empty, "none" or "not-needed". Keys starting with PROFILE_ are settings of
+-- the profile, not variables: PROFILE_EFFORT sets --effort unless the caller gave
+-- --effort (for an endpoint that does not accept every Claude Code effort level).
+-- Any other PROFILE_ key is refused.
 function M.profiles_dir()
   return os.getenv("REX_TEAM_PROFILES") or ((os.getenv("HOME") or "") .. "/.config/agent-profiles")
 end
@@ -115,7 +118,7 @@ local function credential_like(k)
   return false
 end
 
--- Returns { name, path, env = { "K=v", ... }, model = ANTHROPIC_MODEL or nil },
+-- Returns { name, path, env = { "K=v", ... }, model = ANTHROPIC_MODEL or nil, effort = PROFILE_EFFORT or nil },
 -- or nil and a message.
 function M.load_profile(name, dir)
   if not tostring(name):match("^[%w_%-]+$") then
@@ -126,7 +129,7 @@ function M.load_profile(name, dir)
   if not text then
     return nil, "no profile named " .. name .. " (" .. path .. ")"
   end
-  local env, model, n = {}, nil, 0
+  local env, model, effort, n = {}, nil, nil, 0
   for line in (text:gsub("\r\n", "\n") .. "\n"):gmatch("([^\n]*)\n") do
     n = n + 1
     local l = line:match("^%s*(.-)%s*$")
@@ -138,24 +141,37 @@ function M.load_profile(name, dir)
       if credential_like(k) and not PLACEHOLDER[v] then
         return nil, path .. ":" .. n .. ": " .. k .. " looks like a credential; a profile's values are visible on the command line, so it may only hold none or not-needed"
       end
-      env[#env + 1] = k .. "=" .. v
-      if k == "ANTHROPIC_MODEL" and v ~= "" then
-        model = v
+      if k == "PROFILE_EFFORT" then
+        if not v:match("^[%w]+$") then
+          return nil, path .. ":" .. n .. ": PROFILE_EFFORT must be one word"
+        end
+        effort = v
+      elseif k:sub(1, 8) == "PROFILE_" then
+        return nil, path .. ":" .. n .. ": unknown profile setting " .. k
+      else
+        env[#env + 1] = k .. "=" .. v
+        if k == "ANTHROPIC_MODEL" and v ~= "" then
+          model = v
+        end
       end
     end
   end
   if #env == 0 then
     return nil, path .. ": no KEY=value lines"
   end
-  return { name = name, path = path, env = env, model = model }
+  return { name = name, path = path, env = env, model = model, effort = effort }
 end
 
 -- Put a profile's variables in front of the program (after any env words the
 -- template already has, so the profile wins) and, unless the caller gave
--- --model, set --model to the profile's ANTHROPIC_MODEL.
-function M.apply_profile(argv, profile, model_given)
+-- --model, set --model to the profile's ANTHROPIC_MODEL (and --effort to its
+-- PROFILE_EFFORT unless the caller gave --effort).
+function M.apply_profile(argv, profile, model_given, effort_given)
   if profile.model and not model_given then
     M.set_flag(argv, "--model", profile.model)
+  end
+  if profile.effort and not effort_given then
+    M.set_flag(argv, "--effort", profile.effort)
   end
   local at
   if argv[1] == "env" then
