@@ -4,9 +4,9 @@
 --  Description  : Reads role templates: Markdown files with front matter (name,
 --                 description, command) and the role's instructions.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.5.0
+--  Version      : 0.7.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-12 (0.7.0: launch profiles, spawn --profile)
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -87,6 +87,86 @@ function M.set_flag(argv, flag, value)
   local at = M.program_index(argv) + 1
   table.insert(argv, at, value)
   table.insert(argv, at, flag)
+  return argv
+end
+
+-- Launch profiles: a file <dir>/<name>.env of KEY=value lines (blank lines
+-- and # comments allowed) that a Claude Code child gets as its environment
+-- through a leading "env", for example to run it against another
+-- Anthropic-compatible endpoint (ANTHROPIC_BASE_URL, ANTHROPIC_MODEL, ...).
+-- dir: REX_TEAM_PROFILES, else ~/.config/agent-profiles. The values end up
+-- on the command line (ps, rex-team spawn --dry-run), so a profile never
+-- holds a secret: a credential-like key (a _-separated part of its name is
+-- KEY, APIKEY, TOKEN, SECRET, PASSWORD or PASSWD) is refused unless its value
+-- is empty, "none" or "not-needed".
+function M.profiles_dir()
+  return os.getenv("REX_TEAM_PROFILES") or ((os.getenv("HOME") or "") .. "/.config/agent-profiles")
+end
+
+local PLACEHOLDER = { [""] = true, none = true, ["not-needed"] = true }
+local SECRET_PART = { KEY = true, APIKEY = true, TOKEN = true, SECRET = true, PASSWORD = true, PASSWD = true }
+
+local function credential_like(k)
+  for part in k:upper():gmatch("[^_]+") do
+    if SECRET_PART[part] then
+      return true
+    end
+  end
+  return false
+end
+
+-- Returns { name, path, env = { "K=v", ... }, model = ANTHROPIC_MODEL or nil },
+-- or nil and a message.
+function M.load_profile(name, dir)
+  if not tostring(name):match("^[%w_%-]+$") then
+    return nil, "bad profile name: " .. tostring(name)
+  end
+  local path = (dir or M.profiles_dir()) .. "/" .. name .. ".env"
+  local text = util.read_file(path)
+  if not text then
+    return nil, "no profile named " .. name .. " (" .. path .. ")"
+  end
+  local env, model, n = {}, nil, 0
+  for line in (text:gsub("\r\n", "\n") .. "\n"):gmatch("([^\n]*)\n") do
+    n = n + 1
+    local l = line:match("^%s*(.-)%s*$")
+    if l ~= "" and l:sub(1, 1) ~= "#" then
+      local k, v = l:match("^([%a_][%w_]*)=(.*)$")
+      if not k then
+        return nil, path .. ":" .. n .. ": not a KEY=value line"
+      end
+      if credential_like(k) and not PLACEHOLDER[v] then
+        return nil, path .. ":" .. n .. ": " .. k .. " looks like a credential; a profile's values are visible on the command line, so it may only hold none or not-needed"
+      end
+      env[#env + 1] = k .. "=" .. v
+      if k == "ANTHROPIC_MODEL" and v ~= "" then
+        model = v
+      end
+    end
+  end
+  if #env == 0 then
+    return nil, path .. ": no KEY=value lines"
+  end
+  return { name = name, path = path, env = env, model = model }
+end
+
+-- Put a profile's variables in front of the program (after any env words the
+-- template already has, so the profile wins) and, unless the caller gave
+-- --model, set --model to the profile's ANTHROPIC_MODEL.
+function M.apply_profile(argv, profile, model_given)
+  if profile.model and not model_given then
+    M.set_flag(argv, "--model", profile.model)
+  end
+  local at
+  if argv[1] == "env" then
+    at = M.program_index(argv)
+  else
+    table.insert(argv, 1, "env")
+    at = 2
+  end
+  for i, kv in ipairs(profile.env) do
+    table.insert(argv, at + i - 1, kv)
+  end
   return argv
 end
 

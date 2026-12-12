@@ -39,6 +39,7 @@ $R templates                                   # roles: implementer, implementer
 $R spawn --cwd <repo> reviewer rev-x "<scope, files, out of scope, findings file>"
 $R spawn --model opus --effort high reviewer rev-y "<brief>"
 $R spawn --peers rev-y reviewer rev-x "<brief>"   # rev-x and rev-y may message each other
+$R spawn --profile my-gpu reviewer rev-z "<brief>"  # Claude Code child on another Anthropic-compatible endpoint (~/.config/agent-profiles/my-gpu.env)
 $R spawn cmd tests -- npm test                    # slow command in its own pane; everything after the name is the program's
 $R ls                                             # children and their state (--all: every parent's)
 $R wait [--any] [--ignore-blocked] [--timeout 540]   # 0 none working, 3 still working (wait again), 4 one needs attention
@@ -136,3 +137,5 @@ the hooks' `inbox/`, `undelivered.log`, `watch.log`, `inbox.log`); `ls`
 warns about damaged records, files that were set aside and undelivered
 messages, and `ls --json` shows each child's `delivery` (inbox or typed)
 and, for inbox, whether a `waiter` can take a message now.
+A `--profile` child resumes without its profile after a Rex restart (Rex
+uses Claude Code's own resume record): close it with `kill` instead.

@@ -5,7 +5,7 @@
 --                 kill, adopt, whoami, templates, hooks, version), run with "rex do"
 --                 through the rex-team wrapper.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.6.0
+--  Version      : 0.7.0
 --  Created      : 2026-12-03
 --  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
@@ -314,7 +314,7 @@ function commands.whoami()
 end
 
 function commands.spawn()
-  local opts, rest = parse({ cwd = "value", model = "value", effort = "value", peers = "value", ["dry-run"] = "switch", here = "switch", ["outlive-parent"] = "switch" }, function(words)
+  local opts, rest = parse({ cwd = "value", model = "value", effort = "value", profile = "value", peers = "value", ["dry-run"] = "switch", here = "switch", ["outlive-parent"] = "switch" }, function(words)
     return words[1] == "cmd" and #words >= 2
   end)
   need_me()
@@ -326,7 +326,7 @@ function commands.spawn()
   end
   local rec = spawn.spawn({
     parent = me, session_id = rex.session_id, kind = rest[1], short_name = rest[2], words = words,
-    cwd = abs(opts.cwd) or rex.args.cwd, model = opts.model, effort = opts.effort,
+    cwd = abs(opts.cwd) or rex.args.cwd, model = opts.model, effort = opts.effort, profile = opts.profile,
     peers = util.split_list(opts.peers), here = opts.here, dry_run = opts["dry-run"],
     outlive_parent = opts["outlive-parent"],
   })

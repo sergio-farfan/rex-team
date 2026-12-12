@@ -26,7 +26,7 @@ rex-team adds them on top of Rex's own commands and Lua API, the way
 `~/bin/rex` is not on your PATH: call `~/bin/rex/rex-team`, or add an alias (`alias rex-team=~/bin/rex/rex-team`). The examples write `rex-team`.
 
 ```text
-  rex-team spawn [--cwd DIR] [--model M] [--effort E] [--peers a,b] [--here]
+  rex-team spawn [--cwd DIR] [--model M] [--effort E] [--profile P] [--peers a,b] [--here]
                  [--outlive-parent] [--dry-run] <template> <name> "<task>"
   rex-team spawn [--cwd DIR] [--here] [--outlive-parent] cmd <name> -- <program> [args...]
   rex-team ls [--all]                      this pane's children (--all: everyone's)
@@ -45,6 +45,17 @@ Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child needs
 ```
 
 Options may stand anywhere before a `--` word. `spawn` refuses a launch without a task; at most 10 live children per parent.
+
+`--profile P` runs a Claude Code child against another Anthropic-compatible endpoint (a self-hosted model, a gateway). It reads `~/.config/agent-profiles/P.env` (or `$REX_TEAM_PROFILES/P.env`): `KEY=value` lines, blank lines and `#` comments. The child starts as `env KEY=value ... claude ...`, so it keeps the inbox hook and its resume record, and `--model` becomes the profile's `ANTHROPIC_MODEL` unless you pass `--model`. The values are visible on the command line, so a variable whose name has a `KEY`, `APIKEY`, `TOKEN`, `SECRET`, `PASSWORD` or `PASSWD` part may only be empty, `none` or `not-needed`. Limit: Rex resumes a Claude child from Claude Code's own record, which does not carry the profile, so after a Rex restart close a profile child (`kill`) instead of letting it resume. Example:
+
+```text
+# ~/.config/agent-profiles/my-gpu.env
+ANTHROPIC_BASE_URL=http://my-vllm.internal:8000
+ANTHROPIC_AUTH_TOKEN=not-needed
+ANTHROPIC_MODEL=my-model
+ANTHROPIC_DEFAULT_HAIKU_MODEL=my-model
+CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144
+```
 
 ## Layout
 

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.0 - 2026-12-12
+Launch profiles. `spawn --profile P` starts a Claude Code child with the variables of `~/.config/agent-profiles/P.env` (or `$REX_TEAM_PROFILES`) in front of its command (`env KEY=value ... claude`), for example to run a reviewer on a self-hosted model through its Anthropic-compatible API. The child stays a Claude child for rex-team (inbox hook, resume record, launch queue), because the program after the env words is still `claude`. `--model` defaults to the profile's `ANTHROPIC_MODEL`. Refused: `cmd` children, templates whose program is not `claude`, lines that are not `KEY=value`, and credential-like variables with a real value (the values show on the command line). `spawn` warns that a profile child would resume without its profile after a Rex restart. New functions `templates.profiles_dir`, `templates.load_profile`, `templates.apply_profile`, with unit tests.
+
 ## 0.6.0 - 2026-12-06
 The operator decides, not an agent. `adopt --force` and typing into an agent program that reports no state to Rex were the operator's by convention only: any agent could add `--force` or set `REX_TEAM_SILENT_OK`. `adopt --force` now asks for a click in the Rex app (a Rex dialog): no option, variable or file answers it. Typing into a program that reports no state to Rex is refused with no override at all: `REX_TEAM_SILENT_OK` is no longer read and there is no command that allows it. The palette's start and close actions always show their pickers. What this stops and what it does not is in the README's limits.
 

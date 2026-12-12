@@ -5,7 +5,7 @@
 --                 with the launch queue and the hook settings file. Shared by the
 --                 rex-team command and the palette actions.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.6.0
+--  Version      : 0.7.0
 --  Created      : 2026-12-03
 --  Updated      : 2026-12-06
 --  License      : MIT (see LICENSE)
@@ -427,7 +427,7 @@ local function launch(p, full, parent_name, command, program, task, peers, queue
 end
 
 -- p = { parent, session_id, kind, short_name, words (list), cwd, model,
---       effort, peers (list), here, dry_run, outlive_parent }
+--       effort, profile, peers (list), here, dry_run, outlive_parent }
 function M.spawn(p)
   if not p.kind or not p.short_name then
     util.usage("usage: spawn [options] <template> <name> <task...>, or spawn [options] cmd <name> -- <program...>")
@@ -452,6 +452,9 @@ function M.spawn(p)
     end
   end
   local command, task
+  if p.profile and p.kind == "cmd" then
+    util.fail("--profile is for agent templates (it sets a Claude Code child's environment), not for cmd")
+  end
   if p.kind == "cmd" then
     command = words
     if #command == 0 then
@@ -472,6 +475,17 @@ function M.spawn(p)
     end
     if p.effort then
       templates.set_flag(command, "--effort", p.effort)
+    end
+    if p.profile then
+      local pr, perr = templates.load_profile(p.profile)
+      if not pr then
+        util.fail(perr)
+      end
+      local pg = command[templates.program_index(command)] or ""
+      if pg:match("([^/]+)$") ~= "claude" then
+        util.fail("--profile sets a Claude Code child's environment; the template " .. p.kind .. " runs " .. pg)
+      end
+      templates.apply_profile(command, pr, p.model ~= nil)
     end
     -- a Claude Code child takes messages through the inbox hook, given for this launch only
     local prog = command[templates.program_index(command)] or ""
@@ -523,6 +537,11 @@ function M.spawn(p)
   end
   if not ok then
     error(rec, 0)
+  end
+  if p.profile then
+    -- Rex resumes a Claude child from Claude Code's own record (claude --resume <id>),
+    -- which does not carry the env words the profile added
+    util.warn(full .. " runs with profile " .. p.profile .. ": after a Rex restart it would come back without that environment (on Claude Code's default API); close it with rex-team kill instead of letting it resume")
   end
   return rec
 end
