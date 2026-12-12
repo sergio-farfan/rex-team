@@ -46,12 +46,13 @@ Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child needs
 
 Options may stand anywhere before a `--` word. `spawn` refuses a launch without a task; at most 10 live children per parent.
 
-`--profile P` runs a Claude Code child against another Anthropic-compatible endpoint (a self-hosted model, a gateway). It reads `~/.config/agent-profiles/P.env` (or `$REX_TEAM_PROFILES/P.env`): `KEY=value` lines, blank lines and `#` comments. The child starts as `env KEY=value ... claude ...`, so it keeps the inbox hook and its resume record, and `--model` becomes the profile's `ANTHROPIC_MODEL` unless you pass `--model`. A `PROFILE_EFFORT=<level>` line is a setting, not a variable: it sets `--effort` unless you pass `--effort` (for an endpoint that rejects some Claude Code effort levels); other `PROFILE_` keys are refused. The values are visible on the command line, so a variable whose name has a `KEY`, `APIKEY`, `TOKEN`, `SECRET`, `PASSWORD` or `PASSWD` part may only be empty, `none` or `not-needed`. Limit: Rex resumes a Claude child from Claude Code's own record, which does not carry the profile, so after a Rex restart close a profile child (`kill`) instead of letting it resume. Example:
+`--profile P` runs a Claude Code child against another Anthropic-compatible endpoint (a self-hosted model, a gateway). It reads `~/.config/agent-profiles/P.env` (or `$REX_TEAM_PROFILES/P.env`): `KEY=value` lines, blank lines and `#` comments. The child starts as `env KEY=value ... claude ...`, so it keeps the inbox hook and its resume record, and `--model` becomes the profile's `ANTHROPIC_MODEL` unless you pass `--model`. A `PROFILE_EFFORT=<level>` line is a setting, not a variable: it sets `--effort` unless you pass `--effort` (for an endpoint that rejects some Claude Code effort levels); other `PROFILE_` keys are refused. The values are visible on the command line, so a variable whose name has a `KEY`, `APIKEY`, `TOKEN`, `SECRET`, `PASSWORD` or `PASSWD` part may only be empty, `none` or `not-needed` (also `PASSPHRASE`, `AUTH`, `BEARER`, `CREDENTIAL(S)` and `HEADERS` parts), and a value with a URL `user:password@` or a `Bearer` or `Basic` authorisation is refused under any name. Values are taken verbatim: no quote handling. Put `ANTHROPIC_API_KEY=` (empty) in a profile so a key in your own environment is not sent to the profile's endpoint. A profile with no `ANTHROPIC_MODEL` needs `--model`. Limit: Rex resumes a Claude child from Claude Code's own record, which does not carry the profile, so after a Rex restart close a profile child (`kill`) instead of letting it resume. Example:
 
 ```text
 # ~/.config/agent-profiles/my-gpu.env
 ANTHROPIC_BASE_URL=http://my-vllm.internal:8000
 ANTHROPIC_AUTH_TOKEN=not-needed
+ANTHROPIC_API_KEY=
 ANTHROPIC_MODEL=my-model
 ANTHROPIC_DEFAULT_HAIKU_MODEL=my-model
 CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144

@@ -97,8 +97,12 @@ end
 -- dir: REX_TEAM_PROFILES, else ~/.config/agent-profiles. The values end up
 -- on the command line (ps, rex-team spawn --dry-run), so a profile never
 -- holds a secret: a credential-like key (a _-separated part of its name is
--- KEY, APIKEY, TOKEN, SECRET, PASSWORD or PASSWD) is refused unless its value
--- is empty, "none" or "not-needed". Keys starting with PROFILE_ are settings of
+-- KEY, APIKEY, TOKEN, SECRET, PASSWORD, PASSWD, PASSPHRASE, AUTH, BEARER,
+-- CREDENTIAL(S) or HEADERS) is refused unless its value is empty, "none" or
+-- "not-needed", and so is any value with a URL user:password@ or a Bearer or
+-- Basic authorisation. Values are taken verbatim (no quote handling).
+-- Set ANTHROPIC_API_KEY= (empty) in a profile so a key in the parent's
+-- environment is not sent to the profile's endpoint. Keys starting with PROFILE_ are settings of
 -- the profile, not variables: PROFILE_EFFORT sets --effort unless the caller gave
 -- --effort (for an endpoint that does not accept every Claude Code effort level).
 -- Any other PROFILE_ key is refused.
@@ -107,7 +111,14 @@ function M.profiles_dir()
 end
 
 local PLACEHOLDER = { [""] = true, none = true, ["not-needed"] = true }
-local SECRET_PART = { KEY = true, APIKEY = true, TOKEN = true, SECRET = true, PASSWORD = true, PASSWD = true }
+local SECRET_PART = { KEY = true, APIKEY = true, TOKEN = true, SECRET = true, PASSWORD = true, PASSWD = true, PASSPHRASE = true, AUTH = true, BEARER = true, CREDENTIAL = true, CREDENTIALS = true, HEADERS = true }
+
+-- A value that carries a secret whatever its variable is called: a URL with
+-- user:password@, or a Bearer or Basic authorisation.
+local function secret_value(v)
+  local lv = v:lower()
+  return v:match("://[^/@%s]+:[^/@%s]*@") ~= nil or lv:find("bearer ", 1, true) ~= nil or lv:find("basic ", 1, true) ~= nil
+end
 
 local function credential_like(k)
   for part in k:upper():gmatch("[^_]+") do
@@ -138,7 +149,7 @@ function M.load_profile(name, dir)
       if not k then
         return nil, path .. ":" .. n .. ": not a KEY=value line"
       end
-      if credential_like(k) and not PLACEHOLDER[v] then
+      if (credential_like(k) and not PLACEHOLDER[v]) or secret_value(v) then
         return nil, path .. ":" .. n .. ": " .. k .. " looks like a credential; a profile's values are visible on the command line, so it may only hold none or not-needed"
       end
       if k == "PROFILE_EFFORT" then

@@ -485,6 +485,9 @@ function M.spawn(p)
       if pg:match("([^/]+)$") ~= "claude" then
         util.fail("--profile sets a Claude Code child's environment; the template " .. p.kind .. " runs " .. pg)
       end
+      if not pr.model and not p.model then
+        util.fail("profile " .. p.profile .. " sets no ANTHROPIC_MODEL; pass --model")
+      end
       templates.apply_profile(command, pr, p.model ~= nil, p.effort ~= nil)
     end
     -- a Claude Code child takes messages through the inbox hook, given for this launch only
