@@ -43,6 +43,7 @@ local TYPES = {
   closing = "number", task_sent_at = "number", resume_wait_s = "number",
   seen_status = "boolean", seen_working = "boolean", ended_noted = "boolean", outlive_parent = "boolean",
   resumable = "boolean", parent_was_agent = "boolean",
+  layout = "string",
 }
 
 local function valid(rec, key)
@@ -61,6 +62,15 @@ local function valid(rec, key)
   if type(rec.parent) ~= "string" or not rec.parent:match("^block:[%x%-]+$") then
     return false, "bad parent"
   end
+  -- who hears of a cascade close: a malformed id is dropped, not the record
+  -- (a record that fails here hides a live pane from ls, kill and the watcher)
+  for _, f in ipairs({ "report_to", "grandparent" }) do
+    local v = rec[f]
+    if v ~= nil and (type(v) ~= "string" or not v:match("^block:[%x%-]+$")) then
+      rec[f] = nil
+    end
+  end
+  -- layout: any string; only "tabs" gets tree labels, anything else is left alone
   for _, f in ipairs({ "session_id", "parent_session" }) do
     local v = rec[f]
     if (f == "session_id" or v ~= nil) and (type(v) ~= "string" or not v:match("^session:[%x%-]+$")) then

@@ -110,7 +110,7 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
 stp idle   # this pane reports its state, as every pane rex-team types into must
 
 # ---- 1. the command line
-check version 0 "$RT" version;             has version-text '^rex-team 0\.6\.0$'
+check version 0 "$RT" version;             has version-text '^rex-team 0\.8\.0$'
 check help 0 "$RT" help;                   has help-text 'rex-team spawn'
 check no-args 2 "$RT"
 check unknown-command 2 "$RT" bogus

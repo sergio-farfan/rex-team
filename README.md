@@ -1,6 +1,6 @@
 # rex-team
 
-Herdr-style agent teams for [Rex](https://www.superlogical.com/rex/), in Lua. Version 0.6.0 (6 December 2026); see [CHANGELOG.md](CHANGELOG.md).
+Herdr-style agent teams for [Rex](https://www.superlogical.com/rex/), in Lua. Version 0.8.0 (12 December 2026); see [CHANGELOG.md](CHANGELOG.md).
 
 Rex gives you sessions, panes, `rex run`, `rex send`, `rex capture`, events
 and a Lua API, but no saved agent setups and no parent and child agents.
@@ -10,7 +10,7 @@ rex-team adds them on top of Rex's own commands and Lua API, the way
 | You want | rex-team |
 |---|---|
 | Start an agent from a role (command plus instructions) | `rex-team spawn <template> <name> "<task>"`: 8 Claude Code templates (implementer, implementer-lite, reviewer, reviewer-final, reviewer-fable, researcher, explorer, planner); the task goes in the launch |
-| See your agents | they open in a tab `agents <parent>`, laid out as a grid; `rex-team ls`; palette "Agents: Go to Agent…" (shift+cmd+a) |
+| See your agents | each child opens in a tab of its own, placed right after its parent's tab and labelled as a tree (`├─ name`, `└─ name`), so the Rex sidebar shows parent and children together and a click on a child goes to it; `REX_TEAM_LAYOUT=shared` keeps the 0.7.0 layout (one tab `agents <parent>`, laid out as a grid); `rex-team ls`; palette "Agents: Go to Agent…" (shift+cmd+a) |
 | Wait until they are done | `rex-team wait`: 0 none working, 3 still working, 4 one needs attention (blocked, in error, or silent at what may be a dialog), from the agents' OSC 7501 status |
 | Child reports and follow-ups | `rex-team send parent|<child>|<peer> "<line>"` or `--file <path>`, delivered as `<rex-team from="...">` messages, to agents only |
 | Messages without typing | a Claude Code pane whose session has registered the inbox hook takes its messages through that hook: such a pane is never typed into, whatever it is showing. Children get the hook with their launch; `rex-team hooks` prints the entries for your own sessions; `rex-team ls --json` shows `delivery` and `waiter` for each child |
@@ -137,6 +137,7 @@ Settings, all optional environment variables:
 | `REX_TEAM_TEMPLATES` | template folder (default: `templates/` next to the command) |
 | `REX_TEAM_EXTRA_AGENTS` | more program names that count as agents, comma-separated. It widens what rex-team will type into; the watcher keeps the value it was started with |
 | `REX_TEAM_QUEUE` | more program names whose launches go through the one-at-a-time queue (Claude Code always does) |
+| `REX_TEAM_LAYOUT` | where `spawn` opens children (without `--here`): `tabs` (default from 0.8.0: one tab per child after the parent's tab, tree labels kept right by `spawn`, `kill` and the watcher; a tab the operator split keeps its label) or `shared` (one tab `agents <parent>` for all of them, as up to 0.7.0). Read from the environment of the process that spawns: for the palette actions that is the Rex server's, not your shell's. After `adopt` the adopted children's tabs stay where they are and only their glyphs are set again |
 | `REX_TEAM_PARALLEL=1` | no launch queue (tests only: parallel Claude launches lost their resume records) |
 | `REX_TEAM_RESUME_WAIT` | seconds `spawn` waits for a queued child's resume record (default 40) |
 | `REX_TEAM_NO_INBOX=1` | no inbox for what is started with it: `spawn` starts children without the hook, and a Claude Code session that has it in its own environment never registers (its hook leaves at once), so both are typed into as in 0.4.0. It is not read when a message is sent: a pane that has registered is never typed into |

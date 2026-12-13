@@ -5,9 +5,9 @@
 --                 parent about its children, delivers what waits in the outbox,
 --                 closes a closed parent's children and sweeps the registry.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.6.0
+--  Version      : 0.8.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-06
+--  Updated      : 2026-12-12
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -17,6 +17,7 @@
 --   * notes a parent when its child is blocked, in error, ends or is closed;
 --   * types the messages that had to wait because their pane was at a prompt;
 --   * closes a closed parent's children (unless --outlive-parent);
+--   * keeps the tree labels of tabbed children right when one closes;
 --   * sweeps the registry at start and every minute, so what happened while
 --     no watcher ran (a Rex restart, a crash) is still handled.
 -- One watcher per state folder: each writes its token to watch.owner, and a
@@ -30,6 +31,7 @@ local message = require("rexteam.message")
 local outbox = require("rexteam.outbox")
 local post = require("rexteam.post")
 local spawn = require("rexteam.spawn")
+local tabs = require("rexteam.tabs")
 
 agents.all_sessions = true
 
@@ -202,6 +204,14 @@ local function note_ended(rec, code)
   note(rec, "ended", rec.name .. " ended (exit " .. tostring(code) .. "). Its pane is kept: " .. cmd .. " read " .. rec.short_name .. ", then " .. cmd .. " kill " .. rec.short_name)
 end
 
+-- The tree labels of one parent's tabbed children (a sibling closed).
+local function relabel(session_id, parent_id)
+  local n, err = tabs.arrange(session_id, parent_id)
+  if n == nil then
+    log("error", "tab labels for " .. util.short(parent_id) .. ": " .. tostring(err))
+  end
+end
+
 -- The pane of 'rec' is closed: drop the record and tell its parent, unless
 -- the close was asked for. Whoever removes the record sends the note, so it
 -- is sent once.
@@ -210,15 +220,26 @@ local function closed(rec)
   if not now then
     return
   end
-  if registry.remove(rec.block_id) and not now.closing then
-    note(now, "closed", now.name .. "'s pane was closed.")
+  if registry.remove(rec.block_id) then
+    if not now.closing then
+      note(now, "closed", now.name .. "'s pane was closed.")
+    elseif now.report_to and now.report_to ~= now.parent and not agents.is_gone(now.report_to) then
+      -- closed because an ancestor closed: the nearest one still there hears of it
+      note({ parent = now.report_to, parent_name = spawn.name_of(now.report_to), name = now.name }, "closed",
+        now.name .. " was closed because its parent " .. tostring(now.parent_name) .. " closed.")
+    end
+  end
+  if now.layout == "tabs" then
+    relabel(now.session_id, now.parent)
   end
 end
 
--- Children end with their parent. The record is marked first and removed
--- only when Rex confirms the pane is closed; a failed close is tried again
--- at the next sweep.
-local function close_children_of(parent_id, fresh)
+-- Children end with their parent, at every depth: each child closed here
+-- closes its own children in turn (block_closed). The record is marked first
+-- and removed only when Rex confirms the pane is closed; a failed close is
+-- tried again at the next sweep. report_to: the nearest ancestor still there,
+-- told about each child closed this way (closed() sends the note).
+local function close_children_of(parent_id, fresh, report_to)
   if not fresh then
     registry.refresh() -- a child may have been started since the last look
   end
@@ -229,6 +250,13 @@ local function close_children_of(parent_id, fresh)
           return false -- adopted meanwhile: it stays
         end
         r.closing = os.time()
+        -- the nearest ancestor still there: as passed down, else the one
+        -- recorded at spawn (the parent's record may be gone already)
+        local to = report_to
+        if not to and r.grandparent and not agents.is_gone(r.grandparent) then
+          to = r.grandparent
+        end
+        r.report_to = to
       end)
       if rec and rec.parent == parent_id then
         local ok, err = agents.close(child.block_id)
@@ -264,8 +292,14 @@ local function sweep()
   end
   for parent, gone in pairs(parents_gone) do
     if gone then
-      close_children_of(parent, true)
+      -- the gone parent's own record, if it was a child too, names who hears of it
+      local prec = registry.get(parent)
+      local report_to = prec and ((prec.parent and not agents.is_gone(prec.parent)) and prec.parent or prec.report_to) or nil
+      close_children_of(parent, true, report_to)
     end
+  end
+  for _, e in ipairs(tabs.parents()) do
+    relabel(e.session_id, e.parent) -- a tab closed while nobody watched
   end
   flush() -- the outbox is listed at every sweep, whatever its marker says
 end
@@ -320,10 +354,18 @@ rex.on("block_closed", safely("closed", function(ctx, ev)
   end
   agents.learn(id, ctx.session_id)
   local rec = registry.get(id)
+  -- who hears about this pane's children: its parent when that is still
+  -- there, else whoever was to hear about this pane itself
+  local report_to
   if rec then
+    if rec.parent and not agents.is_gone(rec.parent) then
+      report_to = rec.parent
+    else
+      report_to = rec.report_to
+    end
     closed(rec)
   end
-  close_children_of(id)
+  close_children_of(id, nil, report_to)
 end))
 
 local function leave(why)

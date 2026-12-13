@@ -5,9 +5,9 @@
 --                 with the launch queue and the hook settings file. Shared by the
 --                 rex-team command and the palette actions.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.7.0
+--  Version      : 0.8.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-06
+--  Updated      : 2026-12-12
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -20,6 +20,7 @@ local registry = require("rexteam.registry")
 local agents = require("rexteam.agents")
 local templates = require("rexteam.templates")
 local inbox = require("rexteam.inbox")
+local tabs = require("rexteam.tabs")
 
 local M = {}
 
@@ -330,12 +331,28 @@ local function launch(p, full, parent_name, command, program, task, peers, queue
     server_instance = util.server_instance(),
     was_agent = agents.is_agent(p.parent) and true or false,
     conversation = agents.conversation(p.parent),
+    -- who hears about this child if its parent closes while no watcher runs
+    grandparent = (registry.get(p.parent) or {}).parent,
   }
   local options = { command = command, cwd = p.cwd, exit = { on_completion = false } } -- keep the pane: its last screen and exit status stay readable
   local layout = { block = { flavor = util.SHELL, label = full, options = options } }
   local res, err
-  if p.here then
+  local mode = p.here and "here" or p.layout
+  if mode == "here" then
     res, err = rex.session.new_split({ session_id = p.session_id, anchor_id = p.parent, direction = "horizontal", side = "after", focus = false, layout = layout })
+  elseif mode == "tabs" then
+    -- a tab of its own, labelled as the last child for now (arrange() below
+    -- fixes the glyphs of all of them once the record is written), placed
+    -- right after the parent's tab and its older siblings' tabs
+    local view = rex.session.view({ session_id = p.session_id })
+    local before = view and tabs.before_for_new(view, p.parent, tabs.descendants(p.parent))
+    res, err = rex.session.new_window({ session_id = p.session_id, window_label = tabs.label(1, 1, p.short_name, tabs.depth(p.parent)), focus = false, layout = layout })
+    if res and res.window_id and before ~= false and view then
+      local moved, merr = rex.session.move_window({ session_id = p.session_id, window_id = res.window_id, before_window_id = before })
+      if not moved then
+        util.warn("the tab of " .. full .. " stays at the end of the tabs: it could not be moved next to its parent (" .. tostring(merr) .. ")")
+      end
+    end
   else
     local where = placement("agents " .. parent_name, p.session_id)
     if where.anchor then
@@ -354,6 +371,8 @@ local function launch(p, full, parent_name, command, program, task, peers, queue
     name = full,
     short_name = p.short_name,
     kind = p.kind,
+    layout = mode,
+    grandparent = about.grandparent,
     program = program,
     server_instance = about.server_instance,
     parent = p.parent,
@@ -376,6 +395,12 @@ local function launch(p, full, parent_name, command, program, task, peers, queue
     local closed, cerr = agents.close(block)
     util.fail("the registry could not be written (" .. tostring(perr) .. "); the new pane " .. util.short(block)
       .. (closed and " was closed" or (" could not be closed either (" .. tostring(cerr) .. "): close it by hand")))
+  end
+  if mode == "tabs" then
+    local ok2, n, aerr = pcall(tabs.arrange, p.session_id, p.parent)
+    if not ok2 or n == nil then
+      util.warn("the tree labels of the children's tabs could not be set (" .. tostring(ok2 and aerr or n) .. ")")
+    end
   end
   if not M.tend_watcher() and os.getenv("REX_TEAM_NO_WATCH") ~= "1" then
     util.warn("the watcher could not be started: no notes about " .. full .. " until a rex-team command starts it (rex-team ls does)")
@@ -440,6 +465,13 @@ function M.spawn(p)
   end
   if p.cwd and not util.exists(p.cwd) then
     util.fail("no such folder: " .. p.cwd)
+  end
+  if not p.here then
+    local mode, merr = tabs.mode()
+    if not mode then
+      util.fail(merr)
+    end
+    p.layout = mode
   end
   local parent_name = M.name_of(p.parent)
   local full = parent_name .. "-" .. p.short_name

@@ -6,7 +6,8 @@ description: Delegate to visible, steerable Claude agents inside Rex ($REX_BLOCK
 # rex-team: agent teams inside Rex
 
 rex-team gives Rex what Herdr's hc does for agents: role templates, named
-children in a tab `agents <parent>`, waiting on them, guarded messages, and
+children (each in a tab of its own after the parent's tab, labelled as a
+tree: `├─ name`, `└─ name`), waiting on them, guarded messages, and
 notes when a child is blocked or ends. Code: `~/bin/rex` (repo
 `~/projects/git/rex-team`), Lua run with `rex do`. It needs `$REX_BLOCK`
 (a Rex pane); inside Herdr (`$HC_TERMINAL_ID`) use the herdr skill instead.
@@ -53,7 +54,8 @@ $R adopt [<old pane>]                             # after a restart resumed you 
 ```
 
 Options (`--cwd`, `--json` and the rest) may stand anywhere before a `--` word.
-Other spawn options: `--here` (split this pane instead of the agents tab),
+Other spawn options: `--here` (split this pane instead of a tab of its own;
+`REX_TEAM_LAYOUT=shared` puts all children in one tab `agents <parent>`),
 `--outlive-parent`, `--dry-run` (print the launch, start nothing).
 
 ## Rules

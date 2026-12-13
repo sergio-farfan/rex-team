@@ -16,7 +16,7 @@
 -- actions. No globals; every function is a field of M.
 local M = {}
 
-M.VERSION = "0.7.0"
+M.VERSION = "0.8.0"
 M.TERM = "com.superlogical.terminal"
 M.SHELL = "com.superlogical.terminal.shell"
 M.MAX_CHILDREN = 10

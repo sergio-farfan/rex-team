@@ -5,9 +5,9 @@
 --                 kill, adopt, whoami, templates, hooks, version), run with "rex do"
 --                 through the rex-team wrapper.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.7.0
+--  Version      : 0.8.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-06
+--  Updated      : 2026-12-12
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -514,6 +514,13 @@ function commands.adopt()
     end
     util.fail("adopted " .. (#moved > 0 and table.concat(moved, ", ") or "none") .. "; left with the old parent: " .. table.concat(left, ", "))
   end
+  if #moved > 0 then
+    -- tabbed children keep their tabs where they are; their glyphs are set again under this pane
+    local okay, n, terr = pcall(require("rexteam.tabs").arrange, rex.session_id, me)
+    if not okay or n == nil then
+      util.warn("the tree labels of the adopted children's tabs could not be set (" .. tostring(okay and terr or n) .. ")")
+    end
+  end
   say(#moved > 0 and ("adopted " .. table.concat(moved, ", ")) or "nothing adopted")
   return out({ adopted = moved, from = g.parent })
 end
@@ -947,6 +954,22 @@ local function close_child(rec)
   return true
 end
 
+-- The panes under one child, deepest first, that end with it: not those
+-- started with --outlive-parent (nor what is under them), not those already
+-- being closed. At most 8 levels.
+local function branch(id, acc, depth)
+  if depth > 8 then
+    return acc
+  end
+  for _, c in ipairs(registry.children(id)) do
+    if not c.outlive_parent and not c.closing then
+      branch(c.block_id, acc, depth + 1)
+      acc[#acc + 1] = c
+    end
+  end
+  return acc
+end
+
 function commands.kill()
   local opts, rest = parse({ all = "switch" })
   if not opts.all and not rest[1] then
@@ -965,6 +988,17 @@ function commands.kill()
   end
   local closed, failed = {}, {}
   for _, rec in ipairs(targets) do
+    -- what is under it goes first, at every depth: no pane outlives its
+    -- parent (unless started with --outlive-parent); kill's own output is
+    -- the report, so these get no "closed" note
+    for _, d in ipairs(branch(rec.block_id, {}, 1)) do
+      local dok, derr = close_child(d)
+      if dok then
+        closed[#closed + 1] = d.name
+      else
+        failed[#failed + 1] = d.name .. " (" .. tostring(derr) .. ")"
+      end
+    end
     local ok, err = close_child(rec)
     if ok then
       closed[#closed + 1] = rec.name
@@ -974,6 +1008,14 @@ function commands.kill()
   end
   if #failed > 0 then
     util.fail("could not close " .. table.concat(failed, ", ") .. (#closed > 0 and ("; closed " .. table.concat(closed, ", ")) or ""))
+  end
+  if #closed > 0 then
+    -- the remaining tabbed children's glyphs (the watcher does it too, a moment later)
+    local tabs = require("rexteam.tabs")
+    local okay, n, terr = pcall(tabs.arrange, rex.session_id, me)
+    if not okay or n == nil then
+      util.warn("the tree labels of the remaining tabs could not be set (" .. tostring(okay and terr or n) .. ")")
+    end
   end
   say(#closed > 0 and ("closed " .. table.concat(closed, ", ")) or "nothing to close")
   return out({ closed = closed }, false)
