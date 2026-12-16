@@ -173,7 +173,8 @@ unset CLAUDE_PID
 # ---- 1. where the hook does nothing
 env -u REX_BLOCK REX_TEAM_STATE="$ST" "$HOOK" <"$W/start.json"; is outside-rex-status $? 0
 no outside-rex-nothing-made test -e "$ST"
-env REX_BLOCK="block:$K" HC_TERMINAL_ID=t1 REX_TEAM_STATE="$ST" "$HOOK" <"$W/start.json"; is inside-herdr-status $? 0
+printf '#!/bin/sh\necho herdr\n' >"$W/mux-herdr"; chmod 755 "$W/mux-herdr"   # agent-mux stand-in
+env REX_BLOCK="block:$K" HC_TERMINAL_ID=t1 AGENT_MUX_CMD="$W/mux-herdr" REX_TEAM_STATE="$ST" "$HOOK" <"$W/start.json"; is inside-herdr-status $? 0
 no inside-herdr-nothing-made test -e "$ST"
 env REX_BLOCK="not-a-block" REX_TEAM_STATE="$ST" "$HOOK" <"$W/start.json"; is bad-block-status $? 0
 env REX_BLOCK="block:../../x" REX_TEAM_STATE="$ST" "$HOOK" <"$W/start.json"; is path-in-the-block-id-status $? 0

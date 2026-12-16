@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+# ==============================================================================
+#  Title        : agent-mux
+#  File         : herdr-team/agent-mux (rex-team/agent-mux in rex-team: the same file)
+#  Description  : Tells a Claude Code session whether it runs in Herdr, in Rex or in neither
+#  Author       : Sergio Farfan <sergio.farfan@gmail.com>
+#  Version      : 1.0.0
+#  Created      : 2026-12-16
+#  Updated      : 2026-12-16
+#  License      : MIT (see LICENSE)
+#  Repository   : https://github.com/sergio-farfan/herdr-team and https://github.com/sergio-farfan/rex-team
+#  Runtime      : Python >= 3.9
+# ==============================================================================
+"""agent-mux: which terminal multiplexer this session runs in.
+
+The same file ships in herdr-team and in rex-team; whichever is installed
+first puts it at ~/.local/share/agent-mux/agent-mux and registers it once as
+a SessionStart hook (both kits register the identical command, and Claude
+Code runs an identical hook command once).
+
+  agent-mux            print "herdr", "rex", "both" or "none" and why
+  agent-mux --json     the same as JSON
+  agent-mux --quiet    the answer alone (for hooks and scripts)
+  agent-mux hook       SessionStart hook: one "Multiplexer: ..." line for the
+                       session's context, and AGENT_MUX=<answer> written to
+                       CLAUDE_ENV_FILE for later Bash commands
+
+An environment variable alone is not enough, because it is inherited by
+anything started from that terminal (a Rex server started from a Herdr
+shell, a Claude Code session started from a Rex pane inside Herdr). So:
+
+  herdr  HC_TERMINAL_ID is set and "hc get <id> --json" names a process
+         (the terminal's own or its foreground program) that is this process
+         or one of its ancestors.
+  rex    REX_BLOCK has the shape block:<id> and "rex-team whoami --quiet"
+         succeeds: the pane's foreground program is this process or one of
+         its ancestors (rex-team's own check).
+  both   both checks pass: the session is told to ask the operator.
+  none   anything else, with the reason.
+
+The hook stays silent and exits 0 outside an interactive session
+(CLAUDE_CODE_ENTRYPOINT other than "cli"), and on any error. It never
+writes outside CLAUDE_ENV_FILE.
+"""
+import json, os, re, shutil, subprocess, sys, threading
+
+VERSION = "1.0.0"
+TIMEOUT = 2.0        # ps and each hc call
+REX_TIMEOUT = 5.0    # rex-team whoami --quiet: python3 plus a "rex do" round trip to the server
+HC_ID = re.compile(r"\At[0-9a-z]{1,16}\Z")
+REX_ID = re.compile(r"\Ablock:[0-9A-Fa-f-]{1,64}\Z")
+
+
+def ancestors():
+    """This process and its ancestors, nearest first, from one ps call."""
+    parents = {}
+    out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True,
+                         timeout=TIMEOUT).stdout
+    for line in out.splitlines():
+        p = line.split()
+        if len(p) == 2 and p[0].isdigit() and p[1].isdigit():
+            parents[int(p[0])] = int(p[1])
+    pid, chain = os.getpid(), []
+    while pid > 1 and pid not in chain:
+        chain.append(pid)
+        pid = parents.get(pid, 0)
+    return chain
+
+
+def find_hc():
+    for c in (os.environ.get("AGENT_MUX_HC"), shutil.which("hc"),
+              os.path.expanduser("~/.local/bin/hc")):
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def find_rex_team():
+    for c in (os.environ.get("AGENT_MUX_REX_TEAM"), os.path.expanduser("~/bin/rex/rex-team"),
+              shutil.which("rex-team")):
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def check_herdr(chain):
+    tid = os.environ.get("HC_TERMINAL_ID", "")
+    if not tid:
+        return None, "HC_TERMINAL_ID is not set"
+    if not HC_ID.match(tid):
+        return False, "HC_TERMINAL_ID does not look like a terminal id"
+    hc = find_hc()
+    if not hc:
+        return False, "HC_TERMINAL_ID is set but hc was not found"
+    info, slow = None, False
+    for _ in range(2):  # once more after a failure: herdr-core may be busy or restarting
+        try:
+            r = subprocess.run([hc, "get", tid, "--json"], capture_output=True, text=True,
+                               timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+            info = json.loads(r.stdout) if r.returncode == 0 else None
+        except subprocess.TimeoutExpired:
+            info, slow = None, True
+        except (OSError, ValueError, subprocess.SubprocessError):
+            info = None
+        if isinstance(info, dict):
+            break
+    if not isinstance(info, dict):
+        if slow:
+            return False, "hc did not answer about terminal %s (check again)" % tid
+        return False, "hc has no terminal %s" % tid
+    pids = [info.get("pid")]
+    fg = info.get("foreground")
+    if isinstance(fg, dict):
+        pids.append(fg.get("pid"))
+    if any(isinstance(p, int) and p in chain for p in pids):
+        return True, "terminal %s runs this session" % tid
+    return False, "HC_TERMINAL_ID=%s is set, but this session does not run in that terminal" % tid
+
+
+def check_rex():
+    blk = os.environ.get("REX_BLOCK", "")
+    if not blk:
+        return None, "REX_BLOCK is not set"
+    if not REX_ID.match(blk):
+        return False, "REX_BLOCK does not look like a pane id"
+    rt = find_rex_team()
+    if not rt:
+        return False, "REX_BLOCK is set but rex-team was not found"
+    try:
+        r = subprocess.run([rt, "whoami", "--quiet"], capture_output=True, text=True,
+                           timeout=REX_TIMEOUT, stdin=subprocess.DEVNULL)
+        ok = r.returncode == 0
+    except subprocess.TimeoutExpired:
+        return False, "the Rex check (rex-team whoami --quiet) did not answer (check again)"
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    if ok:
+        return True, "Rex pane %s runs this session" % blk[6:14]
+    return False, "REX_BLOCK is set, but this session does not run in that Rex pane"
+
+
+def detect():
+    try:
+        chain = ancestors()
+    except (OSError, subprocess.SubprocessError):
+        chain = []
+    res = {}
+    t = threading.Thread(target=lambda: res.__setitem__("rex", check_rex()))
+    t.start()
+    res["herdr"] = check_herdr(chain)
+    t.join(REX_TIMEOUT + 1)
+    h_ok, h_why = res["herdr"]
+    r_ok, r_why = res.get("rex", (False, "the Rex check did not finish"))
+    if h_ok and r_ok:
+        return "both", "%s, and %s" % (h_why, r_why)
+    if h_ok:
+        return "herdr", h_why + ("" if r_ok is None else "; " + r_why)
+    if r_ok:
+        return "rex", r_why + ("" if h_ok is None else "; " + h_why)
+    if h_ok is None and r_ok is None:
+        return "none", "neither HC_TERMINAL_ID nor REX_BLOCK is set"
+    return "none", "; ".join(w for ok, w in ((h_ok, h_why), (r_ok, r_why)) if ok is not None)
+
+
+ADVICE = {
+    "herdr": "Use the Herdr skills (herdr, herdr-team) and hc; rex-team does not apply here.",
+    "rex": "Use the rex-team skill and ~/bin/rex/rex-team; hc and the Herdr skills do not apply here.",
+    "both": "Ask the operator which multiplexer to use before delegating; use neither kit until then.",
+    "none": "Neither hc nor rex-team applies here: delegate with the Agent tool.",
+}
+
+
+def hook():
+    try:
+        sys.stdin.read()
+    except (OSError, ValueError):
+        pass
+    if os.environ.get("CLAUDE_CODE_ENTRYPOINT") != "cli":
+        return 0
+    try:
+        mux, why = detect()
+    except Exception:
+        return 0
+    advice = ADVICE[mux]
+    if mux == "none" and (os.environ.get("HC_TERMINAL_ID") or os.environ.get("REX_BLOCK")):
+        advice += " If this session should be in Herdr or Rex, run the agent-mux command again before concluding (a busy multiplexer can fail the check)."
+    print("Multiplexer: %s (%s). %s" % (mux, why, advice))
+    env_file = os.environ.get("CLAUDE_ENV_FILE")
+    if env_file:
+        try:
+            with open(env_file, "a") as f:
+                f.write("export AGENT_MUX=%s\n" % mux)
+        except OSError:
+            pass
+    return 0
+
+
+def main(argv):
+    if argv[:1] == ["hook"]:
+        return hook()
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    if argv[:1] in (["--version"], ["version"]):
+        print("agent-mux " + VERSION)
+        return 0
+    if argv and argv not in (["--json"], ["--quiet"], ["-q"]):
+        sys.stderr.write("usage: agent-mux [--json | --quiet | hook | --version]\n")
+        return 2
+    mux, why = detect()
+    if argv in (["--quiet"], ["-q"]):
+        print(mux)
+    elif argv == ["--json"]:
+        print(json.dumps({"multiplexer": mux, "why": why, "version": VERSION}))
+    else:
+        print("%s (%s)" % (mux, why))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

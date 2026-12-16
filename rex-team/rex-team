@@ -9,7 +9,7 @@
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 #  Version      : 0.6.0
 #  Created      : 2026-12-03
-#  Updated      : 2026-12-06
+#  Updated      : 2026-12-16
 #  License      : MIT (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash  |  Python >= 3.9  |  rex (Rex CLI, Lua 5.1)
@@ -27,8 +27,10 @@
 #   rex-team kill <name> | kill --all
 #   rex-team adopt [<old pane>] [--force]    take over the children of a pane that no longer runs an agent
 #                                            (--force asks the operator in the Rex app)
-#   rex-team whoami | templates | version
-#   rex-team hooks [--rearm]                 the Claude Code hook entries for the inbox, as JSON
+#   rex-team whoami [--quiet] | templates | version
+#                                            --quiet: no output; exit 0 only when this process runs in
+#                                            the pane REX_BLOCK names (agent-mux's Rex check)
+#   rex-team hooks [--rearm]                 the Claude Code hook entries (agent-mux, the inbox), as JSON
 #   --json, before or after the command: machine-readable output
 # Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child needs attention.
 # Location: ~/bin/rex/ (a link to the rex-team folder of the clone), apart from ~/bin/herdr.
@@ -39,6 +41,14 @@ case "${1:-}" in
   "") usage >&2; exit 2 ;;
 esac
 [ -n "${REX_BLOCK:-}" ] || { echo "rex-team: REX_BLOCK is not set (not running in a Rex pane)" >&2; exit 2; }
+# Herdr's HC_TERMINAL_ID as well: one of the two was inherited (a Rex pane opened from a
+# Herdr terminal, or the other way round). rex-team acts only on the pane it can show this
+# process runs in; say so, unless the caller asked for no output (agent-mux).
+if [ -n "${HC_TERMINAL_ID:-}" ]; then
+  _say=0
+  for a in "$@"; do case "$a" in --) break ;; --quiet) _say=0; break ;; whoami|spawn) _say=1 ;; esac; done
+  [ "$_say" = 0 ] || echo "rex-team: HC_TERMINAL_ID is also set (Herdr). rex-team takes this for Rex pane ${REX_BLOCK#block:} and checks that this process runs there; ~/.local/share/agent-mux/agent-mux says which multiplexer this session is in." >&2
+fi
 # The folder this command lives in, as it was called (~/bin/rex stays ~/bin/rex);
 # resolved through the link only when the command itself is a link.
 DIR=$(cd "$(dirname "$0")" && pwd)

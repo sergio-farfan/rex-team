@@ -117,6 +117,7 @@ check unknown-command 2 "$RT" bogus
 check unknown-option 2 "$RT" ls --nope
 check json-empty-list 0 "$RT" ls --json;   is json-empty-list-is-an-array "$LAST" "[]"
 check json-first 0 "$RT" --json whoami;    has json-whoami '"block_id": "block:'
+check whoami-quiet 0 "$RT" whoami --quiet; is whoami-quiet-silent "$LAST" ""
 check templates 0 "$RT" templates;         has templates-lists-fake '^fake '
 
 # The Herdr boundary, tried against a home folder of this test's own: the

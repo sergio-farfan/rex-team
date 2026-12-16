@@ -4,7 +4,8 @@
 #  File         : rex-team/hooks/inbox-hook
 #  Description  : What a Claude Code hook entry runs (SessionStart, Stop, and
 #                 with the word "rearm" PostToolUse for rex-team children).
-#                 Leaves at once outside a Rex pane, inside Herdr, with
+#                 Leaves at once outside a Rex pane, inside Herdr (with
+#                 HC_TERMINAL_ID set it goes on only when agent-mux says rex), with
 #                 REX_TEAM_NO_INBOX=1 in the session's environment, and in a
 #                 session that is not interactive; otherwise starts
 #                 inbox_hook.py, which waits for rex-team messages.
@@ -13,15 +14,14 @@
 #                 out: whatever else happens here or in Python ends with 0
 #                 (or, when bash cannot start python3 at all, 126 or 127).
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
-#  Version      : 0.5.0
+#  Version      : 0.6.0
 #  Created      : 2026-12-04
-#  Updated      : 2026-12-05
+#  Updated      : 2026-12-16
 #  License      : MIT (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash 3.2 or later  |  Python >= 3.9
 # ==============================================================================
 [ -n "${REX_BLOCK:-}" ] || exit 0
-[ -z "${HC_TERMINAL_ID:-}" ] || exit 0
 [ "${REX_TEAM_NO_INBOX:-}" != "1" ] || exit 0
 case "${REX_TEAM_STATE:-/}" in /*) ;; *) exit 0 ;; esac   # a relative state folder is no state folder
 key=${REX_BLOCK#block:}
@@ -83,6 +83,19 @@ if [ "${1:-}" = "rearm" ] && [ -n "${CLAUDE_PID:-}" ]; then
       exit 0
     fi
   fi
+fi
+# Herdr's variable as well: one of the two was inherited. Checked last, after the
+# cheap exits above (one-shot runs, a rearm whose waiter is alive), since agent-mux
+# costs a few short processes. Go on only when agent-mux
+# confirms Rex (this process runs in the pane REX_BLOCK names, and not in the Herdr
+# terminal), then drop the variable so inbox_hook.py does not refuse for it. Without
+# agent-mux, or with any other answer, leave as before.
+if [ -n "${HC_TERMINAL_ID:-}" ]; then
+  mux=${AGENT_MUX_CMD:-$HOME/.local/share/agent-mux/agent-mux}
+  [ -x "$mux" ] || mux="${BASH_SOURCE[0]%/*}/../agent-mux"
+  [ -x "$mux" ] || exit 0
+  [ "$("$mux" --quiet 2>/dev/null </dev/null)" = rex ] || exit 0
+  unset HC_TERMINAL_ID
 fi
 # Python runs the hook through this small start-up: a file that is missing or
 # does not compile, or any error in it, ends with 0, never with Python's own 2.

@@ -7,7 +7,7 @@
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
 --  Version      : 0.8.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-12
+--  Updated      : 2026-12-16
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -290,9 +290,17 @@ end
 
 -- hooks [--rearm]: the Claude Code hook entries that give a session the
 -- inbox, as JSON for a settings file (rex-team children get them per launch).
+-- The agent-mux SessionStart hook (rex-team/agent-mux, installed at
+-- ~/.local/share/agent-mux/agent-mux). herdr-team registers this exact
+-- command too, and Claude Code runs an identical hook command once, so the
+-- text must stay the same in both kits.
+local AGENT_MUX_HOOK = [[/bin/sh -c 'f="$HOME/.local/share/agent-mux/agent-mux"; [ -x "$f" ] || exit 0; exec "$f" hook']]
+
 function commands.hooks()
   local opts = parse({ rearm = "switch" })
-  print(rex.json.encode(spawn.hook_settings(opts.rearm == true), { indent = true }))
+  local s = spawn.hook_settings(opts.rearm == true)
+  table.insert(s.hooks.SessionStart, 1, { hooks = { { type = "command", command = AGENT_MUX_HOOK, timeout = 10 } } })
+  print(rex.json.encode(s, { indent = true }))
 end
 
 function commands.templates()
@@ -305,7 +313,13 @@ function commands.templates()
 end
 
 function commands.whoami()
-  parse({})
+  local opts = parse({ quiet = "switch" })
+  if opts.quiet then
+    -- agent-mux's check: exit 0 when this process runs in the pane REX_BLOCK
+    -- names, else fail; nothing printed, no watcher looked after.
+    check_me()
+    return
+  end
   need_me()
   local name, rec = my_name()
   local r = { block_id = me, name = name, agent = rec ~= nil, parent = rec and rec.parent, parent_name = rec and rec.parent_name, peers = rec and rec.peers }

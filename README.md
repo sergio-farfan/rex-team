@@ -69,7 +69,8 @@ CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144
 | `rex-team/hooks/` | `inbox-hook` (a bash launcher) and `inbox_hook.py`: the Claude Code hook that hands a pane's messages to its session |
 | `rex-team/review-rules.md` | the code review rules the reviewer templates fall back to |
 | `rex-team/templates/` | role templates (front matter: name, description, command; body: instructions; `{{rex-team}}` stands for the command's path) |
-| `rex-team/tests/` | `run-unit.sh` (the modules, under Rex's Lua), `run-e2e.sh` (a scratch Rex session with fake agents), `run-hook.sh` (the hook under a stand-in session), `restart-test.sh` (a real server stop and start, from outside Rex) |
+| `rex-team/tests/` | `test_agent_mux.py` and `test_isolation.py` (Python, no Rex pane needed: Rex only, Herdr only, both, neither, headless), `run-unit.sh` (the modules, under Rex's Lua), `run-e2e.sh` (a scratch Rex session with fake agents), `run-hook.sh` (the hook under a stand-in session), `restart-test.sh` (a real server stop and start, from outside Rex) |
+| `rex-team/agent-mux` | tells a session whether it runs in Rex, in Herdr or in neither (the same file ships in herdr-team) |
 | `rex-team-skill/SKILL.md` | Claude Code skill: how to delegate with rex-team and treat its messages |
 
 ## Install
@@ -92,7 +93,9 @@ if not ok_rt then rex.log("warn", "rex-team actions not loaded: " .. tostring(er
 
 The reviewer templates read code review rules: the ones the task names, else the repository's `.claude/rules/code-review.md`, else your own `~/.claude/rules/code-review.md`, else the rules rex-team ships, [`rex-team/review-rules.md`](rex-team/review-rules.md) (severity, origin, rounds, how much review a change gets; the same as herdr-team 2.3). Edit the templates to suit yours.
 
-The inbox hook for your own Claude Code sessions is optional (children get it with their launch). `rex-team hooks` prints two hook entries, for `SessionStart` and `Stop`; merge them into the `hooks` object of `~/.claude/settings.json`, next to the entries you already have. `rex-team hooks --rearm` prints all three entries, the same two plus one for `PostToolUse` (use it instead of the plain output, not on top of it), which costs one short process after every tool call and lets more than one message arrive during a turn. The hook does nothing outside a Rex pane and nothing inside Herdr. Without it, messages for your session are typed, as before. With it, your session is never typed into: a message that comes while it has no waiter (after Esc, until your next turn ends) waits.
+Herdr or Rex (optional, recommended when herdr-team is installed too): `rex-team/agent-mux` tells each new Claude Code session which multiplexer it runs in. It trusts no variable alone: Rex counts only when `rex-team whoami --quiet` shows that the pane `REX_BLOCK` names runs this session, Herdr only when `hc get $HC_TERMINAL_ID` names one of this session's ancestors. As a SessionStart hook it adds one line such as `Multiplexer: rex (...)` to the session's context. Install it (skip when a copy of the same or a newer version, `agent-mux --version`, is already there, for example from herdr-team): `mkdir -p ~/.local/share/agent-mux && install -m 755 ~/bin/rex/agent-mux ~/.local/share/agent-mux/agent-mux`. `rex-team hooks` prints its `SessionStart` entry first; herdr-team registers the identical command, and Claude Code runs an identical hook command once, so keep the text as printed. With `HC_TERMINAL_ID` set as well, `whoami` and `spawn` warn, and the inbox hook starts only when agent-mux says `rex`. `AGENT_MUX_CMD` names another agent-mux for the inbox hook; it is meant for tests, and whatever it names decides whether the hook starts. The hook entries stay a bare path to `inbox-hook`: its first lines are the guard (Rex pane, interactive session), so wrapping the command would only change the text already merged into existing settings.
+
+The inbox hook for your own Claude Code sessions is optional (children get it with their launch). `rex-team hooks` prints two hook entries, for `SessionStart` and `Stop`; merge them into the `hooks` object of `~/.claude/settings.json`, next to the entries you already have. `rex-team hooks --rearm` prints all three entries, the same two plus one for `PostToolUse` (use it instead of the plain output, not on top of it), which costs one short process after every tool call and lets more than one message arrive during a turn. The hook does nothing outside a Rex pane and nothing inside Herdr; in a Rex pane that also carries Herdr's `HC_TERMINAL_ID` (inherited), it starts only when agent-mux says `rex`. Without it, messages for your session are typed, as before. With it, your session is never typed into: a message that comes while it has no waiter (after Esc, until your next turn ends) waits.
 
 ## The rules it keeps
 
@@ -161,6 +164,7 @@ The first two runners must be started inside a Rex pane; all three test the copy
 rex-team/tests/run-unit.sh               # the modules, under "rex do"
 rex-team/tests/run-e2e.sh [--repeat N]   # a scratch Rex session, fake agents, its own state folder; about 10 minutes a run
 rex-team/tests/run-hook.sh               # the inbox hook under a stand-in session; from a plain terminal, not from a Claude Code session
+python3 -m unittest discover -s rex-team/tests -p 'test_*.py'   # agent-mux and the Herdr/Rex isolation; anywhere, no Rex pane
 ```
 
 `tests/restart-test.sh` stops and starts the Rex server and compares before and after. Run it from Terminal.app, never inside Rex.
