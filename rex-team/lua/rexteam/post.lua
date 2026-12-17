@@ -5,9 +5,9 @@
 --                 Code process gets the inbox or the queue and is never typed
 --                 into; every other pane goes through the typing gate.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.6.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-06
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions

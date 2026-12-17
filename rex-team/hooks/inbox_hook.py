@@ -12,9 +12,9 @@
 #                 status 2, which wakes the session. Every other way out is
 #                 status 0.
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
-#  Version      : 0.5.0
+#  Version      : 0.9.0
 #  Created      : 2026-12-04
-#  Updated      : 2026-12-05
+#  Updated      : 2026-12-17 (0.9.0: more wrapper tags)
 #  License      : MIT (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : Python >= 3.9, macOS
@@ -106,6 +106,14 @@ TAGS = tuple((re.compile(p), what) for p, what in (
     (_OPEN + _word("hc") + "[" + ASCII_WS + ">/" + MARK + "]", "an hc tag"),
     (_OPEN + _word("hc") + r"\Z", "an hc tag"),
     (_OPEN + _word("system-reminder"), "a system-reminder tag"),
+    # the other wrappers a Claude Code session gives authority to
+    (_OPEN + _word("task-notification"), "a task-notification tag"),
+    (_OPEN + _word("command-name"), "a command-name tag"),
+    (_OPEN + _word("command-message"), "a command-message tag"),
+    (_OPEN + _word("command-args"), "a command-args tag"),
+    (_OPEN + _word("local-command-stdout"), "a local-command-stdout tag"),
+    (_OPEN + _word("local-command-stderr"), "a local-command-stderr tag"),
+    (_OPEN + _word("user-prompt-submit-hook"), "a user-prompt-submit-hook tag"),
     (r"\[" + _GAP + "*" + _word("agent") + _GAP + "+" + _word("message") + _GAP + "+" + _word("from"), "a herdr-msg line"),
 ))
 DEBUG = os.environ.get("REX_TEAM_HOOK_DEBUG") == "1"

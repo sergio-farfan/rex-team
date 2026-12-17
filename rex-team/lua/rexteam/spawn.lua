@@ -5,9 +5,9 @@
 --                 with the launch queue and the hook settings file. Shared by the
 --                 rex-team command and the palette actions.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.8.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-12
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -84,10 +84,18 @@ M.adler32, M.fnv1a32 = adler32, fnv1a32
 -- every time.
 function M.hooks_text(root)
   local hook = "'" .. (root .. "/hooks/inbox-hook"):gsub("'", "'\\''") .. "'"
+  -- the child hook (hooks/helper_hook.py): API errors and usage-limit waits, to the parent and to ls/wait
+  local helper = "python3 -I -B '" .. (root .. "/hooks/helper_hook.py"):gsub("'", "'\\''") .. "'"
   local function entry(cmd)
     return '[{"hooks": [{"type": "command", "command": ' .. rex.json.encode(cmd) .. ', "asyncRewake": true, "timeout": 2592000}]}]'
   end
-  return '{"hooks": {\n  "SessionStart": ' .. entry(hook) .. ',\n  "Stop": ' .. entry(hook) .. ',\n  "PostToolUse": ' .. entry(hook .. " rearm") .. '\n}}\n'
+  local function quick(cmd, matcher)
+    return '[{' .. (matcher and ('"matcher": ' .. rex.json.encode(matcher) .. ', ') or "") .. '"hooks": [{"type": "command", "command": ' .. rex.json.encode(cmd) .. ', "timeout": 30, "async": true}]}]'
+  end
+  return '{"hooks": {\n  "SessionStart": ' .. entry(hook) .. ',\n  "Stop": ' .. entry(hook):sub(1, -2) .. ", " .. quick(helper):sub(2) .. ',\n  "PostToolUse": ' .. entry(hook .. " rearm")
+    .. ',\n  "StopFailure": ' .. quick(helper)
+    .. ',\n  "Notification": ' .. quick(helper, "quota_auto_resume_fired|quota_auto_resume_stale|quota_auto_resume_disabled")
+    .. '\n}}\n'
 end
 
 -- The file name for that text: hooks-<adler32>-<fnv1a32>-<length in bytes>.json.
@@ -157,6 +165,110 @@ function M.hooks_file(dry)
     end
   end
   return path
+end
+
+-- What the child hook (hooks/helper_hook.py) recorded for a pane:
+-- { kind = "limit" | "stopped", detail, at }, or nil. "limit": the child waits
+-- for a usage limit (detail: the reset time); "stopped": its turn ended on an
+-- API error (detail: the error type) or a usage-limit wait that did not
+-- continue. The hook clears the file when the next turn ends.
+M.LIMIT_MAX_AGE = 26 * 3600 -- a usage-limit wait is over within a day; an older record is stale
+function M.helper_state(block_id)
+  local key = tostring(block_id or ""):match("^block:([%x%-]+)$")
+  if not key then
+    return nil
+  end
+  local text = util.read_file(util.state_dir() .. "/helper/" .. key .. ".json")
+  if not text then
+    return nil
+  end
+  local ok, rec = pcall(rex.json.decode, text)
+  if not ok or type(rec) ~= "table" or (rec.kind ~= "limit" and rec.kind ~= "stopped") then
+    return nil
+  end
+  if rec.kind == "limit" and (type(rec.at) ~= "number" or os.time() - rec.at > M.LIMIT_MAX_AGE) then
+    return nil -- no time, or older than any limit wait: it must not hide the pane's own state for ever
+  end
+  rec.detail = tostring(rec.detail or ""):gsub("[^%w%s%.:,_%-%+/]", "")
+  return rec
+end
+
+-- A pane record's time (updated_at: an ISO 8601 text, or a number) as epoch
+-- seconds, or nil when it cannot be read.
+local function epoch(v)
+  if type(v) == "number" then
+    return v > 1e11 and v / 1000 or v
+  end
+  local y, mo, d, h, mi, sec, rest = tostring(v or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)[T ](%d%d):(%d%d):(%d%d)(.*)$")
+  if not y then
+    return nil
+  end
+  y, mo, d = tonumber(y), tonumber(mo), tonumber(d)
+  local yy = mo <= 2 and y - 1 or y
+  local era = math.floor(yy / 400)
+  local yoe = yy - era * 400
+  local doy = math.floor((153 * (mo + (mo > 2 and -3 or 9)) + 2) / 5) + d - 1
+  local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+  local t = (era * 146097 + doe - 719468) * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(sec)
+  local sign, oh, om = rest:match("([%+%-])(%d%d):?(%d%d)$")
+  if sign then
+    t = t - (sign == "+" and 1 or -1) * (tonumber(oh) * 3600 + tonumber(om) * 60)
+  end
+  return t
+end
+
+M.STOP_SLACK = 2 -- seconds: the pane's own error event just before the hook writes its record is the same stop
+
+-- Is the pane's blocked or error event newer than the stopped record? Then a
+-- new event (a permission prompt in the turn after a follow-up) has happened
+-- since, and the record no longer describes the pane. A time that cannot be
+-- read counts as not newer (the record keeps its say, as before).
+local function pane_newer(help, srec)
+  local pane, at = epoch(srec and srec.updated_at), tonumber(help and help.at)
+  return pane ~= nil and at ~= nil and pane > at + M.STOP_SLACK
+end
+
+-- How ls and wait show a recorded state (helper_state), given the pane's own
+-- reported state and its status record (srec): "waiting", text for a usage
+-- limit (wait goes on); "blocked", "stopped: <error>" for an API error that
+-- ended the turn (wait returns 4 and names it), unless the child works again
+-- ("working") or the pane reports a blocked or error event newer than the
+-- record; nil for neither. A pane that is blocked or in error, or gone, wins
+-- over a limit record: the record says the child waits, the pane says it waits
+-- for a person.
+function M.helper_effect(help, state, srec)
+  if not help then
+    return nil
+  end
+  if help.kind == "limit" then
+    if state == "blocked" or state == "error" or state == "gone" then
+      return nil
+    end
+    local d = help.detail or ""
+    return "waiting", "waiting for a usage limit" .. ((d ~= "" and d ~= "unknown") and (" (resets " .. d .. ")") or "")
+  elseif help.kind == "stopped" and state ~= "working" then
+    if (state == "blocked" or state == "error") and pane_newer(help, srec) then
+      return nil -- a newer event: the pane's own state decides
+    end
+    return "blocked", "stopped: " .. ((help.detail or "") ~= "" and help.detail or "error")
+  end
+  return nil
+end
+
+-- Does the child's own hook already tell the parent about this pane state, so
+-- the watcher stays silent? An API error or a failed limit wait (kind
+-- "stopped") is told by the hook when the pane is blocked or in error with no
+-- newer event than the record; a newer one (a permission prompt after a
+-- follow-up) is noted. A usage-limit record is not told: a blocked or error
+-- pane is the operator's case (helper_effect), and the watcher says so.
+function M.watcher_silent(help, state, srec)
+  if help == nil or help.kind ~= "stopped" then
+    return false
+  end
+  if state ~= "blocked" and state ~= "error" then
+    return false
+  end
+  return not pane_newer(help, srec)
 end
 
 function M.name_of(block_id)

@@ -4,9 +4,9 @@
 --  Description  : One validated JSON record per agent pane, named after the pane's
 --                 block id.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.6.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-06
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -139,6 +139,11 @@ local function listing(force)
   return keys
 end
 
+-- The cached key list (tests only).
+function M._keys_for_test()
+  return listing()
+end
+
 function M.refresh()
   M.damaged = {}
   return listing(true)
@@ -174,33 +179,185 @@ function M.get(block_id)
   return load(key_of(block_id))
 end
 
+-- A record's lock: a folder next to the record (<key>.lock, made by mkdir,
+-- which is atomic) holding its owner's token and time, as the launch lock in
+-- spawn.lua does. update and remove hold it for the read-change-write, so a
+-- writer never works from a copy another writer has already changed:
+-- `closing` is never lost and a removed record never comes back. A lock
+-- whose time is over M.LOCK_STALE seconds old, or that shows no readable
+-- owner for 5 seconds, was left by a process that died and is taken over:
+-- the stale folder is renamed to a name of its own (rename is atomic, so one
+-- contender wins), checked to be the lock that was judged, and deleted. Only
+-- an existing lock folder is waited for or taken over: any other failure of
+-- mkdir (no agents folder, permission, disk) is returned at once, after one
+-- try at making the folder again. Waits up to M.LOCK_WAIT seconds (tests set
+-- 0: one try); every pass that did not win the lock checks that deadline and
+-- sleeps. Returns the token, or nil and why. (put alone takes no lock: it
+-- makes a record, and the callers that change one go through update.)
+M.LOCK_WAIT = 10
+M.LOCK_STALE = 30
+M._judged = nil -- tests only: called between judging a lock stale and taking it over
+
+local function lock_path(key)
+  return M.dir() .. "/" .. key .. ".lock"
+end
+
+local function owner_of(path)
+  local owner = util.read_file(path .. "/owner")
+  local stamp = owner and owner:match(" (%d+)%s*$") or nil -- a failed match gives no value in Rex's Lua
+  return owner, stamp and tonumber(stamp) or nil
+end
+
+-- Take over the lock folder 'path' that was judged stale with this owner text
+-- (nil: no owner file). true when this process removed it.
+local function take_over(path, owner)
+  if M._judged then
+    M._judged(path)
+  end
+  local gone = path .. ".stale-" .. util.token()
+  if not os.rename(path, gone) then
+    return false -- another contender got it, or it is gone
+  end
+  if util.read_file(gone .. "/owner") ~= owner then
+    -- the lock was replaced by a live one between the judgement and the
+    -- rename: put it back when nothing has taken its place
+    if util.present(path) == false then
+      os.rename(gone, path)
+    end
+    return false
+  end
+  os.remove(gone .. "/owner")
+  os.remove(gone)
+  return true
+end
+
+local function lock(key)
+  local ok, err = util.ensure_dir(M.dir())
+  if not ok then
+    return nil, err
+  end
+  local path, mine = lock_path(key), util.token()
+  local t0, blind, remade = os.time(), nil, false
+  while true do
+    local r = rex.exec({ "mkdir", "-m", "700", path })
+    if r and r.ok then
+      local f = io.open(path .. "/owner", "w")
+      if not f then
+        os.remove(path)
+        return nil, "the record lock could not be written (" .. path .. ")"
+      end
+      f:write(mine .. " " .. os.time())
+      f:close()
+      local c = rex.exec({ "chmod", "600", path .. "/owner" })
+      if not c or not c.ok then
+        os.remove(path .. "/owner")
+        os.remove(path)
+        return nil, "the record lock could not be made private (" .. path .. ")"
+      end
+      return mine
+    end
+    local why = tostring(r and r.stderr or "no answer")
+    if not why:find("File exists", 1, true) and util.present(path) ~= true then
+      -- not "the lock is there": the folder is missing, or mkdir fails for good
+      if not remade and why:find("No such file", 1, true) then
+        remade = true
+        util.forget_dirs()
+        ok, err = util.ensure_dir(M.dir())
+        if not ok then
+          return nil, err
+        end
+      else
+        return nil, "cannot make the record lock (" .. path .. "): " .. why:gsub("%s+$", "")
+      end
+    else
+      local took = false
+      if util.present(path) == true then
+        local owner, since = owner_of(path)
+        if since then
+          blind = nil
+        else
+          blind = blind or os.time()
+        end
+        if (since and os.time() - since > M.LOCK_STALE) or (not since and os.time() - blind > 5) then
+          took = take_over(path, owner)
+        end
+      end
+      if not took then
+        if os.time() - t0 >= M.LOCK_WAIT then
+          return nil, "locked: another writer holds the record (" .. path .. ")"
+        end
+        if rex.sleep then
+          rex.sleep(0.1)
+        end
+      end
+    end
+  end
+end
+
+local function unlock(key, mine)
+  local path = lock_path(key)
+  local owner = util.read_file(path .. "/owner")
+  if owner and owner:sub(1, #mine + 1) == mine .. " " then
+    os.remove(path .. "/owner")
+    os.remove(path)
+  end
+end
+
+-- Run fn under the record's lock and always let go of it, also when fn
+-- raises an error.
+local function locked(key, fn)
+  local mine, err = lock(key)
+  if not mine then
+    return nil, err
+  end
+  local res = { pcall(fn) }
+  unlock(key, mine)
+  if not res[1] then
+    error(res[2], 0)
+  end
+  return res[2], res[3]
+end
+
+-- Remove a record, under its lock. The cached key is dropped, and the
+-- child's hook record (helper/<pane>.json) deleted, only when the record is
+-- really gone: not when the lock was not got or the removal failed. Every
+-- caller (kill, the watcher's sweep, adopt, the palette) comes here.
 function M.remove(block_id)
   local key = key_of(block_id)
-  if keys then
-    for i = #keys, 1, -1 do
+  local res, err = locked(key, function()
+    return os.remove(M.dir() .. "/" .. key .. ".json")
+  end)
+  if res or util.present(M.dir() .. "/" .. key .. ".json") == false then
+    for i = #(keys or {}), 1, -1 do
       if keys[i] == key then
         table.remove(keys, i)
       end
     end
+    os.remove(util.state_dir() .. "/helper/" .. key .. ".json")
   end
-  return os.remove(M.dir() .. "/" .. key .. ".json")
+  return res, err
 end
 
--- Change fields of a record as it is on disk now. A record that is gone is
--- not brought back: returns nil. fn may return false to write nothing.
+-- Change fields of a record as it is on disk now, under the record's lock.
+-- A record that is gone is not brought back: returns nil. fn may return
+-- false to write nothing. nil and why when the lock was not got in time or
+-- the write failed.
 function M.update(block_id, fn)
-  local rec = M.get(block_id)
-  if not rec then
-    return nil
-  end
-  if fn(rec) == false then
+  local key = key_of(block_id)
+  return locked(key, function()
+    local rec = M.get(block_id)
+    if not rec then
+      return nil
+    end
+    if fn(rec) == false then
+      return rec
+    end
+    local ok, perr = M.put(rec)
+    if not ok then
+      return nil, perr
+    end
     return rec
-  end
-  local ok, err = M.put(rec)
-  if not ok then
-    return nil, err
-  end
-  return rec
+  end)
 end
 
 function M.all()

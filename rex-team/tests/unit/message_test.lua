@@ -3,9 +3,9 @@
 --  File         : rex-team/tests/unit/message_test.lua
 --  Description  : Lua 5.1, run by run.lua under "rex do" (tests/run-unit.sh).
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 2.0.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -71,6 +71,15 @@ return function(t)
   refused("[agent\226\128\131message\194\160from t1", "herdr-msg", "a herdr-msg line with an em space and a no-break space")
   refused("<hc\194\160from=\"x\">", "hc tag", "a no-break space after the hc tag name")
   t.eq(message.check("a\194\160<\194\160b"), "a\194\160<\194\160b", "a no-break space next to a lone < is no tag")
+
+  -- R8 (0.9.0): every wrapper a Claude Code session gives authority to, and spellings of < and the name
+  for _, n in ipairs({ "task-notification", "command-name", "command-message", "command-args", "local-command-stdout", "local-command-stderr", "user-prompt-submit-hook" }) do
+    refused("a <" .. n .. "> b", n:gsub("%-.*", ""), "tag " .. n)
+    refused("a </" .. n .. "> b", n:gsub("%-.*", ""), "closing tag " .. n)
+  end
+  refused("<\thc from=x>", "hc tag", "a tab between < and the name")
+  refused("< hc>", "hc tag", "a space between < and the name")
+  refused("</ rex-team>", "rex-team tag", "a slash and a space before the name")
 
   -- the cases this check and the inbox hook's Python check must agree on
   -- (tests/run-hook.sh runs the same file through the hook)

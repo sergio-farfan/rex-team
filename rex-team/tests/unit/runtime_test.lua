@@ -3,9 +3,9 @@
 --  File         : rex-team/tests/unit/runtime_test.lua
 --  Description  : Lua 5.1, run by run.lua under "rex do" (tests/run-unit.sh).
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 2.0.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -116,7 +116,11 @@ return function(t)
   t.eq(string.format("%015.0f-%06d", 1796371200123, 7), "001796371200123-000007", "zero-padded millisecond stamp")
 
   -- a script knows its session and pane; io.stderr exists
-  t.ok(type(rex.session_id) == "string" and rex.session_id:match("^session:") ~= nil, "rex.session_id is set in a script")
+  if rex.session_id then
+    t.ok(type(rex.session_id) == "string" and rex.session_id:match("^session:") ~= nil, "rex.session_id is set in a script")
+  else
+    t.skip("not in a Rex pane (no rex.session_id): the session id check was not run")
+  end
   t.ok(io.stderr ~= nil, "io.stderr exists")
   t.ok(rex.stop ~= nil and rex.sleep ~= nil, "rex.stop and rex.sleep exist in a script")
 end

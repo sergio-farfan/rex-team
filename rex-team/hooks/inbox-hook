@@ -14,9 +14,9 @@
 #                 out: whatever else happens here or in Python ends with 0
 #                 (or, when bash cannot start python3 at all, 126 or 127).
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
-#  Version      : 0.6.0
+#  Version      : 0.9.0
 #  Created      : 2026-12-04
-#  Updated      : 2026-12-16
+#  Updated      : 2026-12-17
 #  License      : MIT (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash 3.2 or later  |  Python >= 3.9

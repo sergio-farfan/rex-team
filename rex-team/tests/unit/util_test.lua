@@ -3,9 +3,9 @@
 --  File         : rex-team/tests/unit/util_test.lua
 --  Description  : Lua 5.1, run by run.lua under "rex do" (tests/run-unit.sh).
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 2.0.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -125,4 +125,65 @@ return function(t)
   t.eq(util.read_file(dir .. "/missing"), nil, "read_file of a missing file is nil")
   t.ok(util.append_file(dir .. "/log", "a\n") and util.append_file(dir .. "/log", "b\n"), "append_file appends")
   t.eq(util.read_file(dir .. "/log"), "a\nb\n", "appended lines are both there")
+
+  -- R3: private folders (0700) and files (0600); a looser existing folder is tightened
+  local function mode(path)
+    local r = rex.exec({ "stat", "-f", "%Lp", path })
+    return r and r.ok and r.stdout:gsub("%s+", "") or nil
+  end
+  t.eq(mode(dir), "700", "ensure_dir makes a folder 0700")
+  t.eq(mode(dir .. "/a.txt"), "600", "write_file makes a file 0600")
+  t.eq(mode(dir .. "/.keep"), "600", "the marker too")
+  t.eq({ util.present(dir), util.present(dir .. "/nothing") }, { true, false }, "present: a folder is there, a missing path is not")
+  -- the state folder: made 0700 when rex-team makes it; never changed when it
+  -- holds other things (REX_TEAM_STATE=/tmp). 'st' is the optional second argument.
+  local fresh = os.getenv("REX_TEAM_STATE") .. "/utiltest-root"
+  t.ok(util.ensure_dir(fresh .. "/sub", fresh), "a state folder that did not exist is made")
+  t.eq(mode(fresh), "700", "and is 0700")
+  t.eq(mode(fresh .. "/sub"), "700", "with its folder")
+  local foreign = os.getenv("REX_TEAM_STATE") .. "/utiltest-foreign"
+  rex.exec({ "mkdir", "-p", foreign })
+  rex.exec({ "chmod", "755", foreign })
+  local ff = io.open(foreign .. "/someone-elses.txt", "w")
+  ff:write("x")
+  ff:close()
+  rex.exec({ "chmod", "644", foreign .. "/someone-elses.txt" })
+  t.ok(util.ensure_dir(foreign .. "/sub", foreign), "a state folder with a foreign file works")
+  t.eq(mode(foreign), "755", "and its mode is not changed")
+  t.eq(mode(foreign .. "/someone-elses.txt"), "644", "nor the foreign file's")
+  t.ok(not util.exists(foreign .. "/.keep"), "no marker is put in it")
+  t.eq(mode(foreign .. "/sub"), "700", "rex-team's own folder in it is 0700")
+  local empty = os.getenv("REX_TEAM_STATE") .. "/utiltest-empty"
+  rex.exec({ "mkdir", "-p", empty })
+  rex.exec({ "chmod", "755", empty })
+  t.ok(util.ensure_dir(empty .. "/sub", empty), "an empty state folder works")
+  t.eq(mode(empty), "700", "and is tightened")
+  rex.exec({ "rm", "-rf", fresh, foreign, empty })
+  -- F5: append_file makes a new file 0600
+  local ap = dir .. "/appended.log"
+  t.ok(util.append_file(ap, "one\n"), "append_file creates a file")
+  t.eq(mode(ap), "600", "append_file makes a new file 0600")
+  rex.exec({ "chmod", "640", ap })
+  t.ok(util.append_file(ap, "two\n"), "and appends to an existing one")
+  t.eq(mode(ap), "640", "without touching its mode")
+  t.eq(util.read_file(ap), "one\ntwo\n", "both lines are there")
+  local deep = util.state_dir() .. "/utiltest2/sub"
+  t.ok(util.ensure_dir(deep), "a folder two levels down is made")
+  t.eq(mode(util.state_dir() .. "/utiltest2"), "700", "the folder above it is 0700 too")
+  -- a folder and files from before 0.9.0: loose modes and an empty marker
+  local old = util.state_dir() .. "/utiltest3"
+  rex.exec({ "mkdir", "-p", old })
+  rex.exec({ "chmod", "755", old })
+  local f = io.open(old .. "/x.json", "w")
+  f:write("{}")
+  f:close()
+  rex.exec({ "chmod", "644", old .. "/x.json" })
+  f = io.open(old .. "/.keep", "w")
+  f:close()
+  t.eq(mode(old), "755", "(the old folder is loose)")
+  t.ok(util.ensure_dir(old), "ensure_dir on an old folder")
+  t.eq(mode(old), "700", "the old folder is tightened")
+  t.eq(mode(old .. "/x.json"), "600", "and so are its files")
+  -- the state folder itself: only its own mode changes
+  rex.exec({ "rm", "-rf", old, util.state_dir() .. "/utiltest2" })
 end

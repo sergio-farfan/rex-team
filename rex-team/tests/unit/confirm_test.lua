@@ -3,9 +3,9 @@
 --  File         : rex-team/tests/unit/confirm_test.lua
 --  Description  : Lua 5.1, run by run.lua under "rex do" (tests/run-unit.sh).
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.6.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-05
---  Updated      : 2026-12-06
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)

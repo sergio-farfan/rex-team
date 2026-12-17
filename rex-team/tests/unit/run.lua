@@ -4,9 +4,9 @@
 --  Description  : Loads each test file and counts its assertions. Run by
 --                 tests/run-unit.sh under "rex do" (Rex's own Lua 5.1).
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 2.0.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -38,11 +38,12 @@ end
 local dir = rex.args.dir
 
 local FILES = { "util_test", "message_test", "templates_test", "registry_test", "agents_test", "confirm_test", "actions_test", "watcher_test", "guard_test", "outbox_test", "inbox_test", "runtime_test", "tabs_test" }
+FILES[#FILES + 1] = "parity_test"
 
 -- The counters live in a table, not in plain locals: in Rex's Lua an error
 -- caught by pcall cuts the link between this chunk's locals and the closures
 -- made before it (see runtime_test.lua), and t.fails catches errors.
-local S = { pass = 0, fail = 0, current = "?" }
+local S = { pass = 0, fail = 0, skip = 0, current = "?" }
 
 local function show(v)
   if type(v) ~= "table" then
@@ -97,6 +98,12 @@ function t.eq(got, want, label)
   record(same(got, want), label, "got " .. show(got) .. ", want " .. show(want))
 end
 
+-- A check that cannot run here (outside a Rex pane): one clear line, counted.
+function t.skip(why)
+  S.skip = S.skip + 1
+  print("SKIP " .. S.current .. ": " .. tostring(why))
+end
+
 function t.ok(cond, label)
   record(cond and true or false, label, "condition is " .. tostring(cond))
 end
@@ -129,5 +136,5 @@ for _, name in ipairs(FILES) do
   end
 end
 
-print(string.format("UNIT pass=%d fail=%d", S.pass, S.fail))
+print(string.format("UNIT pass=%d fail=%d skip=%d", S.pass, S.fail, S.skip))
 rex.stop(S.fail > 0 and 1 or 0)

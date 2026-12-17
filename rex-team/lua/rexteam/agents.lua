@@ -5,9 +5,9 @@
 --                 status and the process table), and the one function that types
 --                 into a pane.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.6.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-06
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -27,7 +27,13 @@ M.all_sessions = false
 
 -- A block call names the block's session. Without it Rex looks only in the
 -- script's own session and answers "not found" for a pane of another one
--- (probed 4 Dec 2026), which must never be read as "the pane is closed".
+-- (probed 4 Dec 2026). So status reads "not found" as "gone" only when the
+-- pane's session is known (learned from a record, or kept from a look at the
+-- sessions), or when the script has no session of its own (rex.session_id is
+-- nil outside a Rex pane: nothing to mistake it for). Otherwise it is
+-- "unknown". Even a known session can be stale (the pane was moved to
+-- another one), which is why is_gone looks at every session before a
+-- record is deleted or a close skipped.
 local session_of = {}
 function M.learn(block_id, session_id)
   if block_id and session_id then

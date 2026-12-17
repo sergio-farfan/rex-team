@@ -4,9 +4,9 @@
 --  Description  : Reads role templates: Markdown files with front matter (name,
 --                 description, command) and the role's instructions.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.7.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-12 (0.7.0: launch profiles, spawn --profile)
+--  Updated      : 2026-12-17 (0.9.0: profile credential filter, token from keychain or environment)
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -63,13 +63,18 @@ function M.load(name)
   return t
 end
 
--- Where the program is in a command: after a leading "env" and its VAR=value words.
+-- Where the program is in a command: after a leading "env" and its VAR=value
+-- words, and after the profile launcher (bin/profile-exec <keychain|env> <name>)
+-- that a profile with a token source puts in front of the program.
 function M.program_index(argv)
   local i = 1
   if argv[1] == "env" then
     i = 2
     while argv[i] and argv[i]:match("^[%a_][%w_]*=") do
       i = i + 1
+    end
+    if argv[i] and argv[i]:match("([^/]+)$") == "profile-exec" and argv[i + 3] then
+      i = i + 3
     end
   end
   return argv[i] and i or 1
@@ -106,6 +111,13 @@ end
 -- the profile, not variables: PROFILE_EFFORT sets --effort unless the caller gave
 -- --effort (for an endpoint that does not accept every Claude Code effort level).
 -- Any other PROFILE_ key is refused.
+-- An endpoint that needs a token: the profile names where the token comes from,
+-- never the token. PROFILE_TOKEN_KEYCHAIN=<service> reads it at launch from the
+-- macOS keychain (security find-generic-password -s <service> -w) and
+-- PROFILE_TOKEN_ENV=<VAR> from the parent's environment; one of them, and the
+-- child gets it as ANTHROPIC_AUTH_TOKEN. The child's command becomes
+-- bin/profile-exec, which reads the token and starts claude with it in its
+-- environment, so the token is on no command line, registry, log or capture.
 function M.profiles_dir()
   return os.getenv("REX_TEAM_PROFILES") or ((os.getenv("HOME") or "") .. "/.config/agent-profiles")
 end
@@ -114,10 +126,29 @@ local PLACEHOLDER = { [""] = true, none = true, ["not-needed"] = true }
 local SECRET_PART = { KEY = true, APIKEY = true, TOKEN = true, SECRET = true, PASSWORD = true, PASSWD = true, PASSPHRASE = true, AUTH = true, BEARER = true, CREDENTIAL = true, CREDENTIALS = true, HEADERS = true }
 
 -- A value that carries a secret whatever its variable is called: a URL with
--- user:password@, or a Bearer or Basic authorisation.
+-- user:password@, a Bearer or an Authorization Basic value, a URL query key
+-- that names a credential (?api_key=, &token=), or a value that starts like
+-- a credential (sk-..., sk-ant-..., a JWT eyJ...).
+local QUERY_SECRET = { "key", "token", "secret", "password", "auth" }
+
 local function secret_value(v)
   local lv = v:lower()
-  return v:match("://[^/@%s]+:[^/@%s]*@") ~= nil or lv:find("bearer ", 1, true) ~= nil or lv:find("basic ", 1, true) ~= nil
+  if v:match("://[^/@%s]+:[^/@%s]*@") or lv:find("bearer ", 1, true) then
+    return true
+  end
+  -- "basic " is a credential only as an Authorization value, not as a word
+  if lv:match("^basic%s") or lv:match("authorization[%s:=]+basic%s") then
+    return true
+  end
+  for k in v:gmatch("[?&]([^=&%s#]+)=") do
+    local lk = k:lower()
+    for _, w in ipairs(QUERY_SECRET) do
+      if lk:find(w, 1, true) then
+        return true
+      end
+    end
+  end
+  return lv:sub(1, 3) == "sk-" or v:match("^eyJ[%w_%-]+%.[%w_%-]+") ~= nil
 end
 
 local function credential_like(k)
@@ -129,8 +160,8 @@ local function credential_like(k)
   return false
 end
 
--- Returns { name, path, env = { "K=v", ... }, model = ANTHROPIC_MODEL or nil, effort = PROFILE_EFFORT or nil },
--- or nil and a message.
+-- Returns { name, path, env = { "K=v", ... }, model = ANTHROPIC_MODEL or nil, effort = PROFILE_EFFORT or nil,
+-- token_keychain = service or nil, token_env = variable or nil }, or nil and a message.
 function M.load_profile(name, dir)
   if not tostring(name):match("^[%w_%-]+$") then
     return nil, "bad profile name: " .. tostring(name)
@@ -141,6 +172,7 @@ function M.load_profile(name, dir)
     return nil, "no profile named " .. name .. " (" .. path .. ")"
   end
   local env, model, effort, n = {}, nil, nil, 0
+  local tok_keychain, tok_env
   for line in (text:gsub("\r\n", "\n") .. "\n"):gmatch("([^\n]*)\n") do
     n = n + 1
     local l = line:match("^%s*(.-)%s*$")
@@ -149,10 +181,24 @@ function M.load_profile(name, dir)
       if not k then
         return nil, path .. ":" .. n .. ": not a KEY=value line"
       end
-      if (credential_like(k) and not PLACEHOLDER[v]) or secret_value(v) then
+      local token_src = (k == "PROFILE_TOKEN_KEYCHAIN" or k == "PROFILE_TOKEN_ENV")
+      if token_src then
+        -- names where the token is, not a token: only a plain name is taken
+        local ok = (k == "PROFILE_TOKEN_KEYCHAIN") and v:match("^[%w][%w._%-]*$") or (k == "PROFILE_TOKEN_ENV") and v:match("^[%a_][%w_]*$")
+        if not ok or secret_value(v) then
+          return nil, path .. ":" .. n .. ": " .. k .. " must name " .. (k == "PROFILE_TOKEN_ENV" and "an environment variable" or "a keychain service") .. " (letters, digits, . _ -), not hold a token"
+        end
+        if k == "PROFILE_TOKEN_ENV" then
+          tok_env = v
+        else
+          tok_keychain = v
+        end
+      elseif (credential_like(k) and not PLACEHOLDER[v]) or secret_value(v) then
         return nil, path .. ":" .. n .. ": " .. k .. " looks like a credential; a profile's values are visible on the command line, so it may only hold none or not-needed"
       end
-      if k == "PROFILE_EFFORT" then
+      if token_src then
+        -- recorded above
+      elseif k == "PROFILE_EFFORT" then
         if not v:match("^[%w]+$") then
           return nil, path .. ":" .. n .. ": PROFILE_EFFORT must be one word"
         end
@@ -170,7 +216,10 @@ function M.load_profile(name, dir)
   if #env == 0 then
     return nil, path .. ": no KEY=value lines"
   end
-  return { name = name, path = path, env = env, model = model, effort = effort }
+  if tok_keychain and tok_env then
+    return nil, path .. ": PROFILE_TOKEN_KEYCHAIN and PROFILE_TOKEN_ENV are both set; name one source"
+  end
+  return { name = name, path = path, env = env, model = model, effort = effort, token_keychain = tok_keychain, token_env = tok_env }
 end
 
 -- Put a profile's variables in front of the program (after any env words the
@@ -190,6 +239,19 @@ function M.apply_profile(argv, profile, model_given, effort_given)
   else
     table.insert(argv, 1, "env")
     at = 2
+  end
+  -- a token source: the launcher goes right before the program and reads the
+  -- token itself; it is named here, never held
+  local src, what
+  if profile.token_keychain then
+    src, what = "keychain", profile.token_keychain
+  elseif profile.token_env then
+    src, what = "env", profile.token_env
+  end
+  if src then
+    table.insert(argv, at, what)
+    table.insert(argv, at, src)
+    table.insert(argv, at, util.root() .. "/bin/profile-exec")
   end
   for i, kv in ipairs(profile.env) do
     table.insert(argv, at + i - 1, kv)

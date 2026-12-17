@@ -5,9 +5,9 @@
 --                 kill, adopt, whoami, templates, hooks, version), run with "rex do"
 --                 through the rex-team wrapper.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.8.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-16
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -215,6 +215,13 @@ local function effective(rec)
       r.seen_status = true
     end)
   end
+  -- What the child's own hook recorded (hooks/helper_hook.py). A usage-limit
+  -- wait is not an end: wait goes on. An API error that ended the turn is
+  -- reported as stopped, with its type, unless the child is working again.
+  local heff, hraw = spawn.helper_effect(spawn.helper_state(rec.block_id), state, srec)
+  if heff then
+    return heff, hraw
+  end
   if state == "working" then
     if own and not rec.seen_working then
       rec.seen_working = true
@@ -312,6 +319,27 @@ function commands.templates()
   return out(list, true)
 end
 
+-- The multiplexer agent-mux reports for this session and its reason; "unknown"
+-- and why when agent-mux cannot be run. Never fails.
+local function mux_report()
+  local cmd = os.getenv("AGENT_MUX_CMD")
+  if not cmd or cmd == "" then
+    cmd = util.home() .. "/.local/share/agent-mux/agent-mux"
+    if not util.exists(cmd) then
+      cmd = util.root() .. "/agent-mux"
+    end
+  end
+  local okr, r = pcall(rex.exec, { cmd, "--json" })
+  if not okr or not r or not r.ok then
+    return "unknown", "agent-mux could not be run (" .. cmd .. ")"
+  end
+  local okj, d = pcall(rex.json.decode, tostring(r.stdout))
+  if not okj or type(d) ~= "table" or type(d.multiplexer) ~= "string" then
+    return "unknown", "agent-mux printed no answer"
+  end
+  return d.multiplexer:gsub("[^%w]", ""), util.strip_controls(tostring(d.why or "")):sub(1, 200)
+end
+
 function commands.whoami()
   local opts = parse({ quiet = "switch" })
   if opts.quiet then
@@ -322,8 +350,12 @@ function commands.whoami()
   end
   need_me()
   local name, rec = my_name()
-  local r = { block_id = me, name = name, agent = rec ~= nil, parent = rec and rec.parent, parent_name = rec and rec.parent_name, peers = rec and rec.peers }
+  -- which multiplexer agent-mux reports, and why (AGENT_MUX_CMD overrides the
+  -- command, as the inbox hook reads it)
+  local mux, why = mux_report()
+  local r = { block_id = me, name = name, agent = rec ~= nil, parent = rec and rec.parent, parent_name = rec and rec.parent_name, peers = rec and rec.peers, multiplexer = mux, multiplexer_why = why }
   say(string.format("%s (%s)%s", name, me, rec and ("  parent " .. tostring(rec.parent_name)) or "  (not started by rex-team)"))
+  say("multiplexer: " .. mux .. " (" .. why .. ")")
   return out(r)
 end
 
@@ -625,8 +657,9 @@ end
 
 -- wait [--any] [--ignore-blocked] [--timeout S]: exit 0 when none is working
 -- (with --any, as soon as one that was working during this call stops), 3 on
--- timeout, 4 at once when a child is blocked, in error, or silent at what may
--- be a dialog. --ignore-blocked waits for the others and lists the blocked ones.
+-- timeout, 4 at once when a child is blocked, in error, stopped on an API
+-- error (named), or silent at what may be a dialog. A child waiting for a
+-- usage limit counts as working. --ignore-blocked waits for the others and lists the blocked ones.
 function commands.wait()
   local opts = parse({ any = "switch", timeout = "value", ["ignore-blocked"] = "switch" })
   need_me()
@@ -648,15 +681,16 @@ function commands.wait()
       set[rec.block_id] = true
       local eff, raw = effective(rec)
       rows[#rows + 1] = { name = rec.name, state = eff, status = raw }
-      if eff == "working" or eff == "unknown" then
+      if eff == "working" or eff == "unknown" or eff == "waiting" then
         working = working + 1
       elseif eff == "blocked" then
-        blocked[#blocked + 1] = rec.name
+        blocked[#blocked + 1] = rec.name .. (raw:match("^stopped: ") and (" (" .. raw .. ")") or "")
       end
-      if before[rec.block_id] == "working" and eff ~= "working" then
+      local as = eff == "waiting" and "working" or eff -- a usage-limit wait is no stop
+      if before[rec.block_id] == "working" and as ~= "working" then
         changed = true
       end
-      before[rec.block_id] = eff
+      before[rec.block_id] = as
     end
     local function finish(code, verdict)
       if O.json then
@@ -984,10 +1018,13 @@ local function branch(id, acc, depth)
   return acc
 end
 
+-- kill <name> | kill --all [--dry-run]: closes the child and the whole branch
+-- under it. --dry-run lists every pane that would be closed (children first,
+-- the child last) and their number, and closes nothing.
 function commands.kill()
-  local opts, rest = parse({ all = "switch" })
+  local opts, rest = parse({ all = "switch", ["dry-run"] = "switch" })
   if not opts.all and not rest[1] then
-    util.usage("usage: rex-team kill <name>   or   rex-team kill --all")
+    util.usage("usage: rex-team kill <name> [--dry-run]   or   rex-team kill --all [--dry-run]")
   end
   need_me()
   local targets = {}
@@ -999,6 +1036,26 @@ function commands.kill()
       util.fail("kill covers this pane's own children only (rex-team ls lists them)")
     end
     targets = { rec }
+  end
+  if opts["dry-run"] then
+    local would = {}
+    for _, rec in ipairs(targets) do
+      for _, d in ipairs(branch(rec.block_id, {}, 1)) do
+        would[#would + 1] = d
+      end
+      would[#would + 1] = rec
+    end
+    local names = {}
+    for _, d in ipairs(would) do
+      names[#names + 1] = d.name
+      say(string.format("would close %s (%s)%s", d.name, d.block_id, d.parent == me and "" or ("  under " .. tostring(d.parent_name))))
+    end
+    say("dry run: " .. #would .. " pane(s) would be closed, none was")
+    local rows = {}
+    for _, d in ipairs(would) do
+      rows[#rows + 1] = { name = d.name, block_id = d.block_id, parent = d.parent_name }
+    end
+    return out({ dry_run = true, would_close = rows, count = #would })
   end
   local closed, failed = {}, {}
   for _, rec in ipairs(targets) do
@@ -1021,7 +1078,7 @@ function commands.kill()
     end
   end
   if #failed > 0 then
-    util.fail("could not close " .. table.concat(failed, ", ") .. (#closed > 0 and ("; closed " .. table.concat(closed, ", ")) or ""))
+    util.fail("could not close " .. table.concat(failed, ", ") .. (#closed > 0 and ("; closed " .. #closed .. ": " .. table.concat(closed, ", ")) or ""))
   end
   if #closed > 0 then
     -- the remaining tabbed children's glyphs (the watcher does it too, a moment later)
@@ -1031,12 +1088,12 @@ function commands.kill()
       util.warn("the tree labels of the remaining tabs could not be set (" .. tostring(okay and terr or n) .. ")")
     end
   end
-  say(#closed > 0 and ("closed " .. table.concat(closed, ", ")) or "nothing to close")
-  return out({ closed = closed }, false)
+  say(#closed > 0 and ("closed " .. #closed .. " pane(s): " .. table.concat(closed, ", ")) or "nothing to close")
+  return out({ closed = closed, count = #closed }, false)
 end
 
 local fn = commands[cmd or ""]
 if not fn then
-  util.usage("unknown command " .. tostring(cmd) .. ": rex-team <spawn|ls|wait|send|read|kill|adopt|whoami|templates|hooks|version> ... (rex-team help)")
+  util.usage("unknown command " .. tostring(cmd) .. ": rex-team <spawn|ls|wait|send|read|kill|adopt|whoami|templates|hooks|version|doctor|snapshot> ... (rex-team help)")
 end
 fn()

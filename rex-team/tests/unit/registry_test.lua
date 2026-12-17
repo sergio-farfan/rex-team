@@ -3,9 +3,9 @@
 --  File         : rex-team/tests/unit/registry_test.lua
 --  Description  : Lua 5.1, run by run.lua under "rex do" (tests/run-unit.sh).
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 2.1.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-06
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -267,6 +267,221 @@ return function(t)
     for _, id in ipairs({ K1, K2, K3, NEW }) do
       registry.remove(id)
     end
+  end
+
+  -- R2: update and remove hold the record's lock, so no writer works from a
+  -- copy another writer has changed. The interleaving is made by calling the
+  -- second writer from inside the first one's update (it runs under the lock);
+  -- with LOCK_WAIT = 0 the second writer gets one try. On the old code the
+  -- second writer got through and the first one's put wiped its change.
+  do
+    local R = "block:eeeeeeee-0000-4000-8000-0000000000e1"
+    local lockdir = registry.dir() .. "/eeeeeeee-0000-4000-8000-0000000000e1.lock"
+    local wait = registry.LOCK_WAIT
+    registry.LOCK_WAIT = 0
+    t.ok(registry.put(rec(R, "race", P1, 50)), "put the record the writers race for")
+
+    -- writer X reads the record, writer Y sets closing meanwhile, X writes
+    local y_ok
+    registry.update(R, function(r)
+      r.noted = "x"
+      y_ok = registry.update(R, function(r2)
+        r2.closing = 77
+      end)
+    end)
+    t.ok(not y_ok, "a second writer is refused while the first holds the record")
+    local after = registry.get(R)
+    t.ok(y_ok == nil or after.closing == 77, "closing is never lost: Y reported success only if closing is on disk")
+    t.eq(after.noted, "x", "the first writer's change is on disk")
+    t.eq(registry.update(R, function(r) r.closing = 77 end).closing, 77, "once the first writer is done, closing can be set")
+    registry.update(R, function(r) r.noted = "later" end)
+    t.eq(registry.get(R).closing, 77, "and a later update keeps it")
+
+    -- a remove during an update must not be undone by the update's write
+    local rm
+    registry.update(R, function(r)
+      r.noted = "y"
+      rm = registry.remove(R)
+    end)
+    t.ok(not rm, "remove is refused while an update holds the record")
+    local gone = registry.remove(R)
+    t.ok(gone, "remove works when no one holds the record")
+    -- an update that began before the remove finished cannot bring it back
+    t.eq(registry.update(R, function(r) r.noted = "zombie" end), nil, "update of a removed record returns nil")
+    t.eq(registry.get(R), nil, "and the removed record is not back")
+
+    -- the lock is let go of: after an update, a remove, an update that raises an error
+    t.ok(not util.exists(lockdir .. "/owner"), "no lock is left after remove")
+    registry.put(rec(R, "race", P1, 50))
+    registry.update(R, function(r) r.noted = "a" end)
+    t.ok(util.present(lockdir) == false, "no lock folder is left after an update")
+    t.fails(function() registry.update(R, function() error("boom", 0) end) end, "boom", "an error in fn is raised again")
+    t.ok(util.present(lockdir) == false, "and the lock is let go of")
+
+    -- a lock held by someone else: refused with a reason; a stale or ownerless one is taken over
+    rex.exec({ "mkdir", "-m", "700", lockdir })
+    util.write_file(lockdir .. "/owner", "other-token " .. os.time())
+    local blocked, why = registry.update(R, function(r) r.noted = "never" end)
+    t.eq(blocked, nil, "a record locked by another writer is not changed")
+    t.ok(tostring(why):find("locked", 1, true) ~= nil, "and says it is locked: " .. tostring(why))
+    t.eq(registry.get(R).noted, "a", "nothing was written")
+    t.ok(not registry.remove(R) and registry.get(R) ~= nil, "remove is refused too, and the record stays")
+    util.write_file(lockdir .. "/owner", "other-token " .. (os.time() - registry.LOCK_STALE - 5))
+    t.eq(registry.update(R, function(r) r.noted = "took over" end).noted, "took over", "a lock whose time is stale is taken over")
+    t.ok(util.present(lockdir) == false, "and let go of")
+    registry.remove(R)
+    registry.LOCK_WAIT = wait
+  end
+
+  -- F1: agents/ removed after ensure_dir cached it: update and remove return
+  -- within a bound (they used to loop for ever, one mkdir process per pass).
+  -- The stub of rex.exec counts the lock's mkdir calls and raises an error
+  -- after 30, so a red run on the old code ends. Counters live in a table.
+  do
+    local R = "block:eeeeeeee-0000-4000-8000-0000000000e2"
+    local G = { calls = 0, real = rex.exec }
+    local wait = registry.LOCK_WAIT
+    registry.LOCK_WAIT = 10
+    registry.put(rec(R, "nodir", P1, 51))
+    rex.exec({ "rm", "-rf", registry.dir() }) -- ensure_dir cached the folder: it is gone behind its back
+    rex.exec = setmetatable({ start = G.real.start }, {
+      __call = function(_, argv, o)
+        if argv[1] == "mkdir" and tostring(argv[#argv]):find("%.lock$") then
+          G.calls = G.calls + 1
+          if G.calls > 30 then
+            error("spin: the lock loop does not end", 0)
+          end
+        end
+        return G.real(argv, o)
+      end,
+    })
+    local t0 = os.time()
+    local okp, res, err = pcall(registry.update, R, function(r) r.noted = "x" end)
+    rex.exec = G.real
+    t.ok(okp, "update with no agents folder ends (no spin): " .. tostring(res))
+    t.ok(G.calls <= 3, "and made at most 3 lock attempts (made " .. G.calls .. ")")
+    t.ok(os.time() - t0 <= 3, "within seconds")
+    t.eq(res, nil, "the record was in the removed folder: update says it is gone")
+    t.ok(util.present(registry.dir()) == true, "the agents folder is made again")
+    G.calls = 0
+    rex.exec({ "rm", "-rf", registry.dir() })
+    rex.exec = setmetatable({ start = G.real.start }, {
+      __call = function(_, argv, o)
+        if argv[1] == "mkdir" and tostring(argv[#argv]):find("%.lock$") then
+          G.calls = G.calls + 1
+          if G.calls > 30 then
+            error("spin: the lock loop does not end", 0)
+          end
+        end
+        return G.real(argv, o)
+      end,
+    })
+    okp, res, err = pcall(registry.remove, R)
+    rex.exec = G.real
+    t.ok(okp, "remove with no agents folder ends: " .. tostring(res))
+    t.ok(G.calls <= 3, "remove made at most 3 lock attempts (made " .. G.calls .. ")")
+
+    -- a mkdir that fails for another reason (permission) is an error at once, not a wait
+    G.calls = 0
+    rex.exec({ "mkdir", "-p", registry.dir() })
+    util.ensure_dir(registry.dir())
+    rex.exec({ "chmod", "500", registry.dir() })
+    rex.exec = setmetatable({ start = G.real.start }, {
+      __call = function(_, argv, o)
+        if argv[1] == "mkdir" and tostring(argv[#argv]):find("%.lock$") then
+          G.calls = G.calls + 1
+          if G.calls > 30 then
+            error("spin: the lock loop does not end", 0)
+          end
+        end
+        return G.real(argv, o)
+      end,
+    })
+    t0 = os.time()
+    okp, res, err = pcall(registry.update, R, function(r) r.noted = "x" end)
+    rex.exec = G.real
+    rex.exec({ "chmod", "700", registry.dir() })
+    t.ok(okp, "update in a folder that cannot be written ends: " .. tostring(res))
+    t.eq(res, nil, "and writes nothing")
+    t.ok(G.calls <= 2 and os.time() - t0 <= 2, "after one attempt (made " .. G.calls .. ")")
+    t.ok(err == nil or not tostring(err):find("^locked"), "with its own reason, not 'locked': " .. tostring(err))
+    registry.LOCK_WAIT = wait
+  end
+
+  -- F2: a stale lock is taken over by renaming its folder (one winner); a
+  -- lock that a live writer put in its place meanwhile is left alone
+  do
+    local R = "block:eeeeeeee-0000-4000-8000-0000000000e3"
+    local key = "eeeeeeee-0000-4000-8000-0000000000e3"
+    local lockdir = registry.dir() .. "/" .. key .. ".lock"
+    local wait = registry.LOCK_WAIT
+    registry.LOCK_WAIT = 0
+    registry.put(rec(R, "rename", P1, 52))
+    rex.exec({ "mkdir", "-m", "700", lockdir })
+    util.write_file(lockdir .. "/owner", "dead-token " .. (os.time() - registry.LOCK_STALE - 5))
+    t.eq(registry.update(R, function(r) r.noted = "t" end).noted, "t", "a stale lock is taken over")
+    local left = {}
+    for _, f in ipairs(util.list_dir(registry.dir())) do
+      if f:find(".lock", 1, true) then
+        left[#left + 1] = f
+      end
+    end
+    t.eq(left, {}, "no lock or renamed stale folder is left behind")
+
+    -- between the judgement and the rename, a live writer replaces the lock
+    rex.exec({ "mkdir", "-m", "700", lockdir })
+    util.write_file(lockdir .. "/owner", "dead-token " .. (os.time() - registry.LOCK_STALE - 5))
+    registry._judged = function(path)
+      rex.exec({ "rm", "-rf", path })
+      rex.exec({ "mkdir", "-m", "700", path })
+      util.write_file(path .. "/owner", "live-token " .. os.time())
+    end
+    local res, err = registry.update(R, function(r) r.noted = "never" end)
+    registry._judged = nil
+    t.eq(res, nil, "a lock replaced by a live one is not taken over")
+    t.ok(tostring(err):find("^locked") ~= nil, "update says locked: " .. tostring(err))
+    t.ok((util.read_file(lockdir .. "/owner") or ""):find("^live%-token") ~= nil, "and the live writer's lock is still there")
+    t.eq(registry.get(R).noted, "t", "nothing was written")
+    rex.exec({ "rm", "-rf", lockdir })
+
+    -- remove keeps the cached key unless the record is really gone
+    rex.exec({ "mkdir", "-m", "700", lockdir })
+    util.write_file(lockdir .. "/owner", "other " .. os.time())
+    registry.refresh()
+    local before = #registry.all()
+    t.ok(not registry.remove(R), "remove is refused under another writer's lock")
+    t.ok(util.contains(registry._keys_for_test(), key), "the record's key stays in the list")
+    t.eq(#registry.all(), before, "and the record is still listed")
+    rex.exec({ "rm", "-rf", lockdir })
+    -- F3: the child's hook record goes with the registry record
+    local hdir = util.state_dir() .. "/helper"
+    rex.exec({ "mkdir", "-p", hdir })
+    util.write_file(hdir .. "/" .. key .. ".json", '{"kind":"limit","detail":"3pm","at":' .. os.time() .. '}')
+    t.ok(registry.remove(R), "remove works once the lock is gone")
+    t.ok(util.present(hdir .. "/" .. key .. ".json") == false, "and deletes helper/<pane>.json")
+    util.write_file(hdir .. "/" .. key .. ".json", '{"kind":"limit","detail":"3pm","at":' .. os.time() .. '}')
+    registry.put(rec(R, "rename", P1, 52))
+    rex.exec({ "mkdir", "-m", "700", lockdir })
+    util.write_file(lockdir .. "/owner", "other " .. os.time())
+    registry.remove(R)
+    t.ok(util.present(hdir .. "/" .. key .. ".json") == true, "a refused remove leaves the hook record")
+    rex.exec({ "rm", "-rf", lockdir, hdir })
+    registry.remove(R)
+    registry.LOCK_WAIT = wait
+  end
+
+  -- F5: the lock's owner file is 0600
+  do
+    local R = "block:eeeeeeee-0000-4000-8000-0000000000e4"
+    registry.put(rec(R, "modes", P1, 53))
+    local seen
+    registry.update(R, function()
+      local key = "eeeeeeee-0000-4000-8000-0000000000e4"
+      local r = rex.exec({ "stat", "-f", "%Lp", registry.dir() .. "/" .. key .. ".lock/owner" })
+      seen = r and r.ok and r.stdout:gsub("%s+", "") or nil
+    end)
+    t.eq(seen, "600", "the lock owner file is 0600")
+    registry.remove(R)
   end
 
   rex.exec({ "rm", "-rf", registry.dir() })

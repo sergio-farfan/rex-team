@@ -2,9 +2,9 @@
 --  Title        : rex-team unit tests: tabs (one tab per child, tree labels)
 --  File         : rex-team/tests/unit/tabs_test.lua
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.8.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-12
---  Updated      : 2026-12-12
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)

@@ -4,9 +4,9 @@
 --  Description  : Small helpers shared by the rex-team commands. Holds the
 --                 version.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.7.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -16,7 +16,7 @@
 -- actions. No globals; every function is a field of M.
 local M = {}
 
-M.VERSION = "0.8.0"
+M.VERSION = "0.9.0"
 M.TERM = "com.superlogical.terminal"
 M.SHELL = "com.superlogical.terminal.shell"
 M.MAX_CHILDREN = 10
@@ -156,6 +156,9 @@ function M.present(path)
   if e:find("no such file or directory", 1, true) then
     return false
   end
+  if e:find("file exists", 1, true) then
+    return true -- Rex 1.0.1 on macOS: a folder renamed onto itself says "file exists" (probed 17 Dec 2026)
+  end
   return nil
 end
 
@@ -168,7 +171,9 @@ function M.token()
 end
 
 -- Write through a temporary file of its own and rename, so a reader never
--- sees half a file and two writers never share a temporary file.
+-- sees half a file and two writers never share a temporary file. The file is
+-- made 0600 before it gets its name (Lua has no umask or chmod: one chmod
+-- process, about 35 ms), so the state never holds a file others can read.
 function M.write_file(path, s)
   local tmp = path .. "." .. M.token() .. ".tmp"
   local f, err = io.open(tmp, "w")
@@ -181,6 +186,11 @@ function M.write_file(path, s)
     os.remove(tmp)
     return nil, tostring(werr or cerr)
   end
+  local c = rex.exec({ "chmod", "600", tmp })
+  if not c or not c.ok then
+    os.remove(tmp)
+    return nil, "chmod 600 failed: " .. tostring(c and c.stderr or "no answer")
+  end
   local ok, rerr = os.rename(tmp, path)
   if not ok then
     os.remove(tmp)
@@ -189,7 +199,21 @@ function M.write_file(path, s)
   return true
 end
 
+-- Appends to a file; a file it creates is 0600 (made empty and chmodded
+-- before the first write, so no text is ever in a file others can read).
 function M.append_file(path, s)
+  if M.present(path) == false then
+    local f0, err0 = io.open(path, "a")
+    if not f0 then
+      return nil, err0
+    end
+    f0:close()
+    local c = rex.exec({ "chmod", "600", path })
+    if not c or not c.ok then
+      os.remove(path)
+      return nil, "chmod 600 failed: " .. tostring(c and c.stderr or "no answer")
+    end
+  end
   local f, err = io.open(path, "a")
   if not f then
     return nil, err
@@ -202,22 +226,68 @@ function M.append_file(path, s)
   return true
 end
 
--- Starting a process costs 0.1 to 0.5 s on this kind of machine (measured
--- 4 Dec 2026), so a folder is made once and remembered with a marker file.
+-- A private folder: mode 0700, its files 0600. Starting a process costs 0.1
+-- to 0.5 s on this kind of machine (measured 4 Dec 2026), so a folder is made
+-- and tightened once and remembered with a marker file that holds its
+-- version: a folder from before 0.9.0 has an empty marker, so it is tightened
+-- once (itself and everything in it). The state folder itself may hold more
+-- than rex-team's files (REX_TEAM_STATE=/tmp): its mode is changed only when
+-- it did not exist, is empty, or already holds rex-team's marker or agents
+-- folder; a folder that holds other things keeps its mode and gets no marker.
+-- A folder inside the state folder makes the folders above it first, each
+-- one private too ("mkdir -p -m" sets the mode of the last folder only).
+-- 'st' (optional) names the state folder, for tests.
 local made = {}
-function M.ensure_dir(path)
-  if made[path] or M.exists(path .. "/.keep") then
+local PRIVATE = "700\n"
+
+-- Forget which folders were checked (a folder may have been removed since).
+function M.forget_dirs()
+  made = {}
+end
+
+local function ours(st)
+  if M.present(st) == false then
+    return true
+  end
+  if M.read_file(st .. "/.keep") ~= nil or M.present(st .. "/agents") == true then
+    return true
+  end
+  return #M.list_dir(st) == 0
+end
+
+function M.ensure_dir(path, st)
+  if made[path] then
+    return true
+  end
+  st = st or M.state_dir()
+  if path ~= st and path:sub(1, #st + 1) == st .. "/" then
+    local ok, err = M.ensure_dir(path:match("^(.*)/[^/]+$"), st) -- up to the state folder, each one private
+    if not ok then
+      return nil, err
+    end
+  end
+  if M.read_file(path .. "/.keep") == PRIVATE then
     made[path] = true
     return true
   end
-  local r, err = rex.exec({ "mkdir", "-p", path })
+  local mine = path ~= st or ours(st)
+  local r, err = rex.exec({ "mkdir", "-p", "-m", "700", path })
   if not r then
     return nil, err
   end
   if not r.ok then
     return nil, r.stderr
   end
-  M.write_file(path .. "/.keep", "")
+  if not mine then
+    made[path] = true -- other people's files in it: not ours to change
+    return true
+  end
+  local mode = path == st and { "chmod", "700", path } or { "chmod", "-R", "u+rwX,go-rwx", path }
+  local c = rex.exec(mode)
+  if not c or not c.ok then
+    return nil, "could not make " .. path .. " private: " .. tostring(c and c.stderr or "no answer")
+  end
+  M.write_file(path .. "/.keep", PRIVATE)
   made[path] = true
   return true
 end

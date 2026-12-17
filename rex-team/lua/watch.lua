@@ -5,16 +5,17 @@
 --                 parent about its children, delivers what waits in the outbox,
 --                 closes a closed parent's children and sweeps the registry.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.8.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-12
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
 -- ==============================================================================
 -- rex-team watcher: a long-running "rex do --all" script, started by any
 -- rex-team command that finds none alive. It
---   * notes a parent when its child is blocked, in error, ends or is closed;
+--   * notes a parent when its child is blocked, in error, ends or is closed
+--     (an API error the child's hook already told is not noted twice);
 --   * types the messages that had to wait because their pane was at a prompt;
 --   * closes a closed parent's children (unless --outlive-parent);
 --   * keeps the tree labels of tabbed children right when one closes;
@@ -178,6 +179,13 @@ local function first_time(block_id, mark)
 end
 
 local function note_state(rec, state, srec)
+  -- the child's own hook tells the parent about an API error, or a limit wait
+  -- that did not continue (hooks/helper_hook.py): with the error type, in any
+  -- blocked or error state. A pane blocked under a usage-limit record is told here.
+  local help = spawn.helper_state(rec.block_id)
+  if spawn.watcher_silent(help, state, srec) then
+    return
+  end
   local stamp = state .. "@" .. tostring(srec and srec.updated_at or "")
   if not first_time(rec.block_id, function(r)
     if r.noted == stamp then
@@ -245,17 +253,18 @@ local function close_children_of(parent_id, fresh, report_to)
   end
   for _, child in ipairs(registry.children(parent_id)) do
     if not child.outlive_parent then
+      -- the nearest ancestor still there: as passed down, else the one
+      -- recorded at spawn (the parent's record may be gone already). Asked of
+      -- Rex before the record is locked, never inside the update.
+      local to = report_to
+      if not to and child.grandparent and not agents.is_gone(child.grandparent) then
+        to = child.grandparent
+      end
       local rec = registry.update(child.block_id, function(r)
         if r.parent ~= parent_id then
           return false -- adopted meanwhile: it stays
         end
         r.closing = os.time()
-        -- the nearest ancestor still there: as passed down, else the one
-        -- recorded at spawn (the parent's record may be gone already)
-        local to = report_to
-        if not to and r.grandparent and not agents.is_gone(r.grandparent) then
-          to = r.grandparent
-        end
         r.report_to = to
       end)
       if rec and rec.parent == parent_id then

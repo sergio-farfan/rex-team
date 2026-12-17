@@ -3,9 +3,9 @@
 --  File         : rex-team/tests/unit/agents_test.lua
 --  Description  : Lua 5.1, run by run.lua under "rex do" (tests/run-unit.sh).
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 2.1.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-06
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -47,24 +47,32 @@ return function(t)
   t.eq(agents.parents_unknown(nil), true, "nil process: not ruled out")
 
   -- sessions: learn and session
-  t.eq(agents.session(GHOST), nil, "an unknown pane has no session")
-  local st, _, err = agents.status(GHOST)
-  t.eq(st, "unknown", "a pane whose session is not known is unknown, never gone (" .. tostring(err):sub(1, 60) .. ")")
-  t.eq(agents.is_gone(GHOST), false, "and is not confirmed closed")
-  local okd, whyd, coded = agents.deliver(GHOST, "x")
-  t.eq(okd, nil, "nothing is typed into a pane that cannot be read")
-  t.eq(coded, "unknown", "deliver says unknown: " .. tostring(whyd):sub(1, 60))
+  -- Without a session of its own (outside a Rex pane there is no rex.session_id)
+  -- Rex answers "session not found" for a ghost pane, which is "gone": these
+  -- checks mean something only in a pane, so they are skipped elsewhere.
+  local st, _, err
+  if rex.session_id then
+    t.eq(agents.session(GHOST), nil, "an unknown pane has no session")
+    st, _, err = agents.status(GHOST)
+    t.eq(st, "unknown", "a pane whose session is not known is unknown, never gone (" .. tostring(err):sub(1, 60) .. ")")
+    t.eq(agents.is_gone(GHOST), false, "and is not confirmed closed")
+    local okd, whyd, coded = agents.deliver(GHOST, "x")
+    t.eq(okd, nil, "nothing is typed into a pane that cannot be read")
+    t.eq(coded, "unknown", "deliver says unknown: " .. tostring(whyd):sub(1, 60))
 
-  agents.learn(GHOST, rex.session_id)
-  t.eq(agents.session(GHOST), rex.session_id, "learn records the session")
-  st = agents.status(GHOST)
-  t.eq(st, "gone", "Rex says not found in the known session: gone")
-  t.eq(agents.is_gone(GHOST), true, "and no session shows it: confirmed closed")
-  okd, whyd, coded = agents.deliver(GHOST, "x")
-  t.eq(coded, "gone", "deliver to a closed pane says gone")
-  local okc, cerr = agents.close(GHOST)
-  t.eq(okc, nil, "close of a pane that does not exist fails")
-  t.ok(tostring(cerr):find("not_found", 1, true) ~= nil, "with Rex's not_found: " .. tostring(cerr):sub(1, 80))
+    agents.learn(GHOST, rex.session_id)
+    t.eq(agents.session(GHOST), rex.session_id, "learn records the session")
+    st = agents.status(GHOST)
+    t.eq(st, "gone", "Rex says not found in the known session: gone")
+    t.eq(agents.is_gone(GHOST), true, "and no session shows it: confirmed closed")
+    okd, whyd, coded = agents.deliver(GHOST, "x")
+    t.eq(coded, "gone", "deliver to a closed pane says gone")
+    local okc, cerr = agents.close(GHOST)
+    t.eq(okc, nil, "close of a pane that does not exist fails")
+    t.ok(tostring(cerr):find("not_found", 1, true) ~= nil, "with Rex's not_found: " .. tostring(cerr):sub(1, 80))
+  else
+    t.skip("not in a Rex pane (no rex.session_id): the unknown-session and closed-pane checks were not run")
+  end
 
   agents.learn("block:00000000-0000-4000-8000-00000000beef", "session:00000000-0000-4000-8000-00000000f00d")
   st = agents.status("block:00000000-0000-4000-8000-00000000beef")
@@ -337,6 +345,6 @@ return function(t)
     t.eq(nops, false, "verify_caller refuses when the process list could not be read")
     t.ok(tostring(whyps):find("process list", 1, true) ~= nil, "and names that, not the pane")
   else
-    print("SKIP agents_test: not in a Rex pane, the checks on this pane were not run")
+    t.skip("not in a Rex pane (no rex.block_id): the checks on this pane were not run")
   end
 end

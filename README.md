@@ -1,6 +1,6 @@
 # rex-team
 
-Herdr-style agent teams for [Rex](https://www.superlogical.com/rex/), in Lua. Version 0.8.0 (12 December 2026); see [CHANGELOG.md](CHANGELOG.md).
+Herdr-style agent teams for [Rex](https://www.superlogical.com/rex/), in Lua. Version 0.9.0 (17 December 2026); see [CHANGELOG.md](CHANGELOG.md).
 
 Rex gives you sessions, panes, `rex run`, `rex send`, `rex capture`, events
 and a Lua API, but no saved agent setups and no parent and child agents.
@@ -35,10 +35,12 @@ rex-team adds them on top of Rex's own commands and Lua API, the way
   rex-team send <parent|name> "<text>"     one short line
   rex-team send <parent|name> --file PATH  anything longer, or with quotes, backticks or $
   rex-team read <name> [--lines N]
-  rex-team kill <name> | kill --all
+  rex-team kill <name> | kill --all [--dry-run]   closes the whole branch; --dry-run lists it and closes nothing
   rex-team adopt [<old pane>] [--force]    take over the children of a pane that no longer runs an agent
                                            (--force asks the operator in the Rex app)
-  rex-team whoami | templates | version
+  rex-team whoami | templates | version    whoami also names the multiplexer (agent-mux)
+  rex-team doctor [--json]                 checks the setup and changes nothing (works outside a Rex pane)
+  rex-team snapshot [DIR]                  the diff gate: one line per changed, staged, untracked or hidden path
   rex-team hooks [--rearm]                 the Claude Code hook entries for the inbox, as JSON
   --json, before or after the command: machine-readable output
 Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child needs attention.
@@ -58,6 +60,10 @@ ANTHROPIC_DEFAULT_HAIKU_MODEL=my-model
 CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144
 ```
 
+From 0.9.0 the filter also refuses a URL query key with `key`, `token`, `secret`, `password` or `auth` in it, and a value that starts like a credential under any name (`sk-`, a JWT `eyJ...`); a model name such as `my basic model` is no longer refused. An endpoint that needs a token names where it comes from instead of holding it: `PROFILE_TOKEN_KEYCHAIN=<service>` (a macOS keychain item, made with `security add-generic-password -s <service> -a $USER -w`) or `PROFILE_TOKEN_ENV=<VAR>` (a variable in your own environment). The child then starts through `rex-team/bin/profile-exec`, which reads the token and starts Claude Code with it as `ANTHROPIC_AUTH_TOKEN`: the value is on no command line, in no registry record and in no capture. Copy `bin/` with the kit and keep it executable.
+
+Child hook (0.9.0): every Claude child also loads `hooks/helper_hook.py` with its launch settings. When the child's turn ends on a usage limit or an API error, the hook tells the parent through `rex-team send parent` and records it in `<state>/helper/<pane>.json`, so `ls` shows "waiting for a usage limit (resets X)" or "stopped: <error>" and `wait` keeps waiting for a limit and returns 4 for a stopped child. A template with its own `--settings`, or `REX_TEAM_NO_INBOX=1`, gets no child hook. Registry updates hold a lock folder `agents/<key>.lock` for a moment; a leftover one is taken over after 30 s.
+
 ## Layout
 
 | Path | What it is |
@@ -66,7 +72,8 @@ CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144
 | `rex-team/lua/main.lua` | the commands |
 | `rex-team/lua/watch.lua` | the watcher |
 | `rex-team/lua/rexteam/` | modules: util, registry (who started whom), agents (pane state and the one function that types), message (what may be typed), post (which way a message goes), inbox (the files the hook takes), outbox (messages that wait), templates, spawn, confirm (the operator's confirmation in the Rex app), actions (palette, and the actions behind the confirmation) |
-| `rex-team/hooks/` | `inbox-hook` (a bash launcher) and `inbox_hook.py`: the Claude Code hook that hands a pane's messages to its session |
+| `rex-team/hooks/` | `inbox-hook` (a bash launcher) and `inbox_hook.py`: the Claude Code hook that hands a pane's messages to its session; `helper_hook.py` (the child hook: usage limits and API errors); `rex_doctor.py` and `rex_snapshot.py` (behind `rex-team doctor` and `rex-team snapshot`) |
+| `rex-team/bin/profile-exec` | starts a profile child with its token read from the keychain or your environment (install it with the kit, executable) |
 | `rex-team/review-rules.md` | the code review rules the reviewer templates fall back to |
 | `rex-team/templates/` | role templates (front matter: name, description, command; body: instructions; `{{rex-team}}` stands for the command's path) |
 | `rex-team/tests/` | `test_agent_mux.py` and `test_isolation.py` (Python, no Rex pane needed: Rex only, Herdr only, both, neither, headless), `run-unit.sh` (the modules, under Rex's Lua), `run-e2e.sh` (a scratch Rex session with fake agents), `run-hook.sh` (the hook under a stand-in session), `restart-test.sh` (a real server stop and start, from outside Rex) |

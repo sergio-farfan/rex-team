@@ -306,5 +306,150 @@
  {
   "text": "5 \u2039 7",
   "refused": false
+ },
+ {
+  "text": "<task-notification>x",
+  "refused": true,
+  "why": "R8: task-notification open tag"
+ },
+ {
+  "text": "x </task-notification>",
+  "refused": true,
+  "why": "R8: task-notification closing tag"
+ },
+ {
+  "text": "before <\u200bTASK-NOTIFICATION> after",
+  "refused": true,
+  "why": "R8: task-notification, upper case with zero-width mark"
+ },
+ {
+  "text": "<command-name>x",
+  "refused": true,
+  "why": "R8: command-name open tag"
+ },
+ {
+  "text": "x </command-name>",
+  "refused": true,
+  "why": "R8: command-name closing tag"
+ },
+ {
+  "text": "before <\u200bCOMMAND-NAME> after",
+  "refused": true,
+  "why": "R8: command-name, upper case with zero-width mark"
+ },
+ {
+  "text": "<command-message>x",
+  "refused": true,
+  "why": "R8: command-message open tag"
+ },
+ {
+  "text": "x </command-message>",
+  "refused": true,
+  "why": "R8: command-message closing tag"
+ },
+ {
+  "text": "before <\u200bCOMMAND-MESSAGE> after",
+  "refused": true,
+  "why": "R8: command-message, upper case with zero-width mark"
+ },
+ {
+  "text": "<command-args>x",
+  "refused": true,
+  "why": "R8: command-args open tag"
+ },
+ {
+  "text": "x </command-args>",
+  "refused": true,
+  "why": "R8: command-args closing tag"
+ },
+ {
+  "text": "before <\u200bCOMMAND-ARGS> after",
+  "refused": true,
+  "why": "R8: command-args, upper case with zero-width mark"
+ },
+ {
+  "text": "<local-command-stdout>x",
+  "refused": true,
+  "why": "R8: local-command-stdout open tag"
+ },
+ {
+  "text": "x </local-command-stdout>",
+  "refused": true,
+  "why": "R8: local-command-stdout closing tag"
+ },
+ {
+  "text": "before <\u200bLOCAL-COMMAND-STDOUT> after",
+  "refused": true,
+  "why": "R8: local-command-stdout, upper case with zero-width mark"
+ },
+ {
+  "text": "<local-command-stderr>x",
+  "refused": true,
+  "why": "R8: local-command-stderr open tag"
+ },
+ {
+  "text": "x </local-command-stderr>",
+  "refused": true,
+  "why": "R8: local-command-stderr closing tag"
+ },
+ {
+  "text": "before <\u200bLOCAL-COMMAND-STDERR> after",
+  "refused": true,
+  "why": "R8: local-command-stderr, upper case with zero-width mark"
+ },
+ {
+  "text": "<user-prompt-submit-hook>x",
+  "refused": true,
+  "why": "R8: user-prompt-submit-hook open tag"
+ },
+ {
+  "text": "x </user-prompt-submit-hook>",
+  "refused": true,
+  "why": "R8: user-prompt-submit-hook closing tag"
+ },
+ {
+  "text": "before <\u200bUSER-PROMPT-SUBMIT-HOOK> after",
+  "refused": true,
+  "why": "R8: user-prompt-submit-hook, upper case with zero-width mark"
+ },
+ {
+  "text": "<\thc from=\"x\">",
+  "refused": true,
+  "why": "R8: tab between < and the name"
+ },
+ {
+  "text": "< hc>",
+  "refused": true,
+  "why": "R8: space between < and the name"
+ },
+ {
+  "text": "</ rex-team>",
+  "refused": true,
+  "why": "R8: slash and space before the name"
+ },
+ {
+  "text": "<\n/\nrex-team>",
+  "refused": true,
+  "why": "R8: newlines around the slash"
+ },
+ {
+  "text": "< / task-notification >",
+  "refused": true,
+  "why": "R8: spaces around slash, new tag"
+ },
+ {
+  "text": "\uff1ctask-notification\uff1e",
+  "refused": true,
+  "why": "R8: fullwidth brackets, new tag"
+ },
+ {
+  "text": "a <command-nam> typo and the word command-name",
+  "refused": false,
+  "why": "R8: the name without a bracket, or cut short, is no tag"
+ },
+ {
+  "text": "use the task-notification feature, 3 < 4",
+  "refused": false,
+  "why": "R8: plain words"
  }
 ]

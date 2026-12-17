@@ -3,9 +3,9 @@
 --  File         : rex-team/tests/unit/templates_test.lua
 --  Description  : Lua 5.1, run by run.lua under "rex do" (tests/run-unit.sh).
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 2.0.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -137,6 +137,59 @@ return function(t)
     t.eq(r2, nil, "bad profile name refused: " .. bad)
     t.ok(e2:find("bad profile name", 1, true) ~= nil, "bad profile name message: " .. bad)
   end
+
+  -- R5 (0.9.0): URL query keys, credential-looking prefixes, "basic " as a word
+  local function profile_with(name, line)
+    util.write_file(pdir .. "/" .. name .. ".env", line .. "\n")
+    return templates.load_profile(name, pdir)
+  end
+  t.eq(profile_with("q1", "ANTHROPIC_BASE_URL=https://h/v1?api_key=abc"), nil, "a ?api_key= query is refused")
+  t.eq(profile_with("q2", "ANTHROPIC_BASE_URL=https://h/v1?a=1&token=abc"), nil, "a &token= query is refused")
+  t.eq(profile_with("q3", "ANTHROPIC_BASE_URL=https://h/v1?X-Secret=abc"), nil, "a secret query key is refused, any case")
+  t.eq(profile_with("q4", "ANTHROPIC_BASE_URL=https://h/v1?password=abc"), nil, "a password query key is refused")
+  t.eq(profile_with("q5", "ANTHROPIC_BASE_URL=https://h/v1?oauth2=abc"), nil, "an auth query key is refused")
+  t.ok(profile_with("q6", "ANTHROPIC_BASE_URL=https://h/v1?region=eu&model=big") ~= nil, "a query with plain keys passes")
+  t.ok(profile_with("q7", "ANTHROPIC_BASE_URL=https://h/v1?q=the+token+bucket") ~= nil, "the word token in a query value is no key")
+  t.eq(profile_with("p1", "MY_NOTE=sk-ant-api03-abcdef"), nil, "sk-ant- under any name is refused")
+  t.eq(profile_with("p2", "MY_NOTE=sk-abcdef"), nil, "sk- under any name is refused")
+  t.eq(profile_with("p3", "MY_NOTE=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"), nil, "a JWT under any name is refused")
+  t.ok(profile_with("p4", "MY_NOTE=ask-me-later") ~= nil, "sk- inside a word is not a prefix")
+  t.ok(profile_with("p5", "MY_NOTE=eyJ") ~= nil, "eyJ alone is not a JWT")
+  t.eq(profile_with("b1", "ANTHROPIC_CUSTOM=Authorization: Basic dXNlcjpwdw=="), nil, "an Authorization: Basic value is refused")
+  t.eq(profile_with("b2", "MY_NOTE=Basic dXNlcjpwdw=="), nil, "a value that starts with Basic and a space is refused")
+  t.ok(profile_with("b3", "ANTHROPIC_MODEL=my basic model") ~= nil, "the word basic in a model alias passes")
+  t.ok(profile_with("b4", "ANTHROPIC_MODEL=basic-v2") ~= nil, "basic- passes")
+
+  -- R5 (0.9.0): a token source instead of a token
+  local kc, kce = profile_with("kc", "ANTHROPIC_BASE_URL=http://gpu.example:8000\nANTHROPIC_MODEL=m-1\nPROFILE_TOKEN_KEYCHAIN=gpu-endpoint.token")
+  t.ok(kc ~= nil and kc.token_keychain == "gpu-endpoint.token", "PROFILE_TOKEN_KEYCHAIN is read: " .. tostring(kce))
+  if kc then
+    t.eq(kc.env, { "ANTHROPIC_BASE_URL=http://gpu.example:8000", "ANTHROPIC_MODEL=m-1" }, "PROFILE_TOKEN_ keys are not exported as they are")
+    local a = templates.apply_profile({ "claude", "--effort", "medium" }, kc, false, false)
+    local launcher = util.root() .. "/bin/profile-exec"
+    t.eq(a, { "env", "ANTHROPIC_BASE_URL=http://gpu.example:8000", "ANTHROPIC_MODEL=m-1", launcher, "keychain", "gpu-endpoint.token", "claude", "--model", "m-1", "--effort", "medium" }, "env words, the launcher with the source, then claude")
+    t.eq(a[templates.program_index(a)], "claude", "program_index skips the launcher and its two words")
+    t.eq(templates.set_flag(a, "--effort", "high")[#a], "high", "set_flag still finds claude's flags")
+    local joined = table.concat(a, " ")
+    t.ok(joined:find("ANTHROPIC_AUTH_TOKEN", 1, true) == nil, "no token variable on the command line")
+    -- a template that already had env words keeps them first
+    local b = templates.apply_profile({ "env", "A=1", "claude" }, kc, true, true)
+    t.eq({ b[1], b[2], b[3], b[4], b[5] }, { "env", "A=1", "ANTHROPIC_BASE_URL=http://gpu.example:8000", "ANTHROPIC_MODEL=m-1", launcher }, "template env words first, profile words, launcher")
+    t.eq(b[templates.program_index(b)], "claude", "program found after a template's env words too")
+  end
+  local te = profile_with("te", "ANTHROPIC_BASE_URL=http://gpu.example:8000\nPROFILE_TOKEN_ENV=GPU_TOKEN\nANTHROPIC_AUTH_TOKEN=not-needed")
+  t.ok(te ~= nil and te.token_env == "GPU_TOKEN", "PROFILE_TOKEN_ENV is read, with a placeholder token line")
+  if te then
+    local a = templates.apply_profile({ "claude" }, te, true, true)
+    t.eq({ a[4]:match("[^/]+$"), a[5], a[6], a[7] }, { "profile-exec", "env", "GPU_TOKEN", "claude" }, "env source goes to the launcher")
+  end
+  t.eq(profile_with("tx", "PROFILE_TOKEN_ENV=sk-abcdef123"), nil, "a token pasted into PROFILE_TOKEN_ENV is refused")
+  t.eq(profile_with("ty", "PROFILE_TOKEN_KEYCHAIN=a b"), nil, "a keychain service with a space is refused")
+  t.eq(profile_with("tz", "PROFILE_TOKEN_ENV=1BAD"), nil, "a variable name that does not start with a letter is refused")
+  t.eq(profile_with("tw", "ANTHROPIC_MODEL=m\nPROFILE_TOKEN_ENV=A\nPROFILE_TOKEN_KEYCHAIN=b"), nil, "two token sources are refused")
+  t.eq(profile_with("tv", "ANTHROPIC_MODEL=m\nPROFILE_TOKEN_ENV="), nil, "an empty token source is refused")
+  t.eq(profile_with("tu", "ANTHROPIC_AUTH_TOKEN=tok-real\nPROFILE_TOKEN_ENV=A"), nil, "a real token line stays refused beside a token source")
+  t.eq(profile_with("ts", "PROFILE_TOKEN=x"), nil, "other PROFILE_ keys stay refused")
 
   -- program_index
   t.eq(templates.program_index({ "claude", "--model", "x" }), 1, "program is the first word")

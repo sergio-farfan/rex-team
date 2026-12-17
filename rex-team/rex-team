@@ -7,9 +7,9 @@
 #                 messages between parent, children and peer siblings, reads and
 #                 closes children. A thin wrapper: the work is Lua run with "rex do".
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
-#  Version      : 0.6.0
+#  Version      : 0.9.0
 #  Created      : 2026-12-03
-#  Updated      : 2026-12-16
+#  Updated      : 2026-12-17
 #  License      : MIT (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash  |  Python >= 3.9  |  rex (Rex CLI, Lua 5.1)
@@ -24,12 +24,20 @@
 #   rex-team send <parent|name> "<text>"     one short line
 #   rex-team send <parent|name> --file PATH  anything longer, or with quotes, backticks or $
 #   rex-team read <name> [--lines N]
-#   rex-team kill <name> | kill --all
+#   rex-team kill <name> | kill --all [--dry-run]
+#                                            --dry-run: list every pane the kill would close (the whole
+#                                            branch) and their number, close nothing
 #   rex-team adopt [<old pane>] [--force]    take over the children of a pane that no longer runs an agent
 #                                            (--force asks the operator in the Rex app)
 #   rex-team whoami [--quiet] | templates | version
+#                                            whoami also prints the multiplexer agent-mux reports, and why;
 #                                            --quiet: no output; exit 0 only when this process runs in
 #                                            the pane REX_BLOCK names (agent-mux's Rex check)
+#   rex-team doctor [--json]                 checks the install (OK, WARN, FAIL, SKIP, with the fix); changes
+#                                            nothing; works outside a Rex pane
+#   rex-team snapshot [DIR]                  one line per changed, staged, untracked or hidden path of the
+#                                            git work tree with a checksum: the diff gate around a child
+#                                            (snapshot before, then snapshot | diff before -); no Rex pane needed
 #   rex-team hooks [--rearm]                 the Claude Code hook entries (agent-mux, the inbox), as JSON
 #   --json, before or after the command: machine-readable output
 # Exit: 0 ok; 1 refused or failed; 2 usage; wait: 3 still working, 4 a child needs attention.
@@ -40,6 +48,33 @@ case "${1:-}" in
   -h|--help|help) usage; exit 0 ;;
   "") usage >&2; exit 2 ;;
 esac
+# The folder this command lives in, as it was called (~/bin/rex stays ~/bin/rex);
+# resolved through the link only when the command itself is a link.
+DIR=$(cd "$(dirname "$0")" && pwd)
+[ -f "$DIR/lua/main.lua" ] || DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# The command word: the first word that is not --json (main.lua reads the words the same way).
+CMD=""
+for a in "$@"; do
+  [ "$a" = "--json" ] || { CMD=$a; break; }
+done
+# doctor and snapshot run without Rex, in a Rex pane or outside one: plain Python files,
+# no REX_BLOCK check, no rex start, nothing in the registry or the watcher.
+case "$CMD" in
+  doctor|snapshot)
+    command -v python3 >/dev/null 2>&1 || { echo "rex-team: python3 is needed (Python 3.9 or later)" >&2; exit 2; }
+    # the words after the command word, in order (--json is doctor's, and snapshot ignores it)
+    args=(); seen=0
+    for a in "$@"; do
+      if [ "$seen" = 0 ] && [ "$a" = "$CMD" ]; then seen=1; continue; fi
+      if [ "$a" = "--json" ] && [ "$CMD" = snapshot ]; then continue; fi
+      args+=("$a")
+    done
+    case "$CMD" in
+      doctor) exec python3 -I -B "$DIR/hooks/rex_doctor.py" ${args[@]+"${args[@]}"} ;;
+      *) exec python3 -I -B "$DIR/hooks/rex_snapshot.py" ${args[@]+"${args[@]}"} ;;
+    esac
+    ;;
+esac
 [ -n "${REX_BLOCK:-}" ] || { echo "rex-team: REX_BLOCK is not set (not running in a Rex pane)" >&2; exit 2; }
 # Herdr's HC_TERMINAL_ID as well: one of the two was inherited (a Rex pane opened from a
 # Herdr terminal, or the other way round). rex-team acts only on the pane it can show this
@@ -49,10 +84,6 @@ if [ -n "${HC_TERMINAL_ID:-}" ]; then
   for a in "$@"; do case "$a" in --) break ;; --quiet) _say=0; break ;; whoami|spawn) _say=1 ;; esac; done
   [ "$_say" = 0 ] || echo "rex-team: HC_TERMINAL_ID is also set (Herdr). rex-team takes this for Rex pane ${REX_BLOCK#block:} and checks that this process runs there; ~/.local/share/agent-mux/agent-mux says which multiplexer this session is in." >&2
 fi
-# The folder this command lives in, as it was called (~/bin/rex stays ~/bin/rex);
-# resolved through the link only when the command itself is a link.
-DIR=$(cd "$(dirname "$0")" && pwd)
-[ -f "$DIR/lua/main.lua" ] || DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 # One python start does the rest. First it refuses a state or template folder,
 # or a send --file path, that lies in Herdr's files (as written or through a
 # link), before anything there is listed or read. Then: this process's ancestors (one ps call, for the "is
@@ -160,16 +191,10 @@ print(json.dumps(out))
 # seconds (lua/rexteam/confirm.lua): it gets a longer limit than
 # rex's default 10 s limit on each connection and nonstreaming request. The
 # other commands keep it.
-# The command is found as an argument that is exactly that word, anywhere before
-# a "--" word, because options may stand before the command. A child that is
-# named adopt only gets the longer limit as well.
+# The limit applies only when the command word (CMD above: the first word that is not
+# --json) is adopt; a child that is named adopt, or send adopt "x", keeps the default.
 LIMIT=""
-for a in "$@"; do
-  case "$a" in
-    --) break ;;
-    adopt) LIMIT=180s; break ;;
-  esac
-done
+[ "$CMD" != adopt ] || LIMIT=180s
 if [ -n "$LIMIT" ]; then
   exec rex --timeout "$LIMIT" "do" "$DIR/lua/main.lua" --args - <<<"$PAYLOAD"
 fi

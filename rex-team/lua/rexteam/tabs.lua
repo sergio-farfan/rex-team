@@ -5,9 +5,9 @@
 --                 its older siblings' tabs) and the tree labels of those tabs
 --                 ("├─ name", "└─ name"), kept right as children start and close.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.8.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-12
---  Updated      : 2026-12-12
+--  Updated      : 2026-12-17
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions

@@ -9,9 +9,9 @@
 #                 Every wait polls up to a deadline; nothing depends on a
 #                 fixed sleep being long enough.
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
-#  Version      : 2.0.0
+#  Version      : 2.1.0
 #  Created      : 2026-12-03
-#  Updated      : 2026-12-06
+#  Updated      : 2026-12-17
 #  License      : MIT (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash 3.2 or later  |  python3  |  rex, inside a Rex pane
@@ -110,7 +110,7 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
 stp idle   # this pane reports its state, as every pane rex-team types into must
 
 # ---- 1. the command line
-check version 0 "$RT" version;             has version-text '^rex-team 0\.8\.0$'
+check version 0 "$RT" version;             has version-text '^rex-team 0\.9\.0$'
 check help 0 "$RT" help;                   has help-text 'rex-team spawn'
 check no-args 2 "$RT"
 check unknown-command 2 "$RT" bogus
@@ -598,6 +598,26 @@ if [ -z "$(ls -A "$STATE/elsewhere")" ]; then ok nothing-written-through-the-lin
 # a relative state folder would be another folder in every working directory: refused
 check ls-refuses-a-relative-state 1 env REX_TEAM_STATE=relative/state "$RT" ls;   has relative-state-refused 'must be an absolute path'
 if [ -e relative ]; then bad relative-state-made-nothing; else ok relative-state-made-nothing; fi
+
+# ---- 17b. 0.9.0 (UNRUN: written without a Rex pane; run tests/run-e2e.sh in a pane before relying on it)
+check whoami-multiplexer 0 "$RT" whoami;   has whoami-names-the-multiplexer '^multiplexer: (rex|herdr|both|none|unknown) \('
+check whoami-json-multiplexer 0 "$RT" whoami --json;   has whoami-json-has-multiplexer '"multiplexer": "'
+check doctor-in-a-pane 0 "$RT" doctor;   has doctor-table-header '^STATUS +CHECK +FIX'
+has doctor-sees-the-pane 'in Rex pane'
+check snapshot-of-this-repo 0 "$RT" snapshot "$ROOT";   has snapshot-head-line '^HEAD	'
+check spawn-for-dry-kill 0 "$RT" spawn fake dk1 "task for the dry kill"
+check kill-dry-run 0 "$RT" kill --dry-run dk1;   has kill-dry-run-lists-it 'would close .*dk1'
+has kill-dry-run-counts '^dry run: 1 pane\(s\) would be closed, none was'
+check ls-after-dry-run 0 "$RT" ls;   has dry-run-closed-nothing 'dk1 '
+DK=$("$RT" ls --json | python3 -I -c 'import json,sys; print([r["block_id"] for r in json.load(sys.stdin) if r["name"].endswith("dk1")][0][6:])')
+mkdir -p "$STATE/helper"
+printf '{"kind":"limit","detail":"3:45pm","at":%s}' "$(date +%s)" >"$STATE/helper/$DK.json"
+check ls-limit 0 "$RT" ls;   has ls-shows-the-limit 'dk1 +waiting +waiting for a usage limit \(resets 3:45pm\)'
+check wait-limit-is-not-blocked 3 "$RT" wait --timeout 8;   has wait-limit-keeps-waiting '^STILL WORKING'
+printf '{"kind":"stopped","detail":"authentication_failed","at":%s}' "$(date +%s)" >"$STATE/helper/$DK.json"
+check wait-stopped-names-the-error 4 "$RT" wait --timeout 30;   has wait-stopped-text 'dk1 \(stopped: authentication_failed\)'
+rm -f "$STATE/helper/$DK.json"
+check kill-count 0 "$RT" kill dk1;   has kill-prints-the-count '^closed 1 pane\(s\): '
 
 # ---- 18. the end
 check kill-all-final 0 "$RT" kill --all

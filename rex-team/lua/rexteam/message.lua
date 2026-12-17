@@ -4,9 +4,9 @@
 --  Description  : Checks a message (size, forged tags) and builds the rex-team
 --                 tag around it. Pure functions.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.5.0
+--  Version      : 0.9.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-05
+--  Updated      : 2026-12-17 (0.9.0: more wrapper tags)
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -51,6 +51,14 @@ local TAGS = {
   { OPEN .. word("hc") .. "[%s>/" .. MARK .. "]", "an hc tag" },
   { OPEN .. word("hc") .. "$", "an hc tag" },
   { OPEN .. word("system-reminder"), "a system-reminder tag" },
+  -- the other wrappers a Claude Code session gives authority to
+  { OPEN .. word("task-notification"), "a task-notification tag" },
+  { OPEN .. word("command-name"), "a command-name tag" },
+  { OPEN .. word("command-message"), "a command-message tag" },
+  { OPEN .. word("command-args"), "a command-args tag" },
+  { OPEN .. word("local-command-stdout"), "a local-command-stdout tag" },
+  { OPEN .. word("local-command-stderr"), "a local-command-stderr tag" },
+  { OPEN .. word("user-prompt-submit-hook"), "a user-prompt-submit-hook tag" },
   { "%[" .. GAP .. "*" .. word("agent") .. GAP .. "+" .. word("message") .. GAP .. "+" .. word("from"), "a herdr-msg line" },
 }
 
