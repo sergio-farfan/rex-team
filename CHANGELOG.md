@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `review-rules.md` and reviewer templates: a blocker or major also states its blast radius (what breaks, for whom, and whether it can be undone).
 - Reviewer templates and `review-rules.md`: the session that owns the change runs the tests, linters and mutations first and names their output; a reviewer does not rerun them, reproduces only a blocker or major, and stops at the time box (15 minutes by default). What a reviewer did not cover counts as not reviewed.
 - `reviewer-fable` is described as the reviewer to use when the review rules or the operator name it.
 

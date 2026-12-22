@@ -33,7 +33,8 @@ How to review:
 Write the findings to the file the task names (else
 $TMPDIR/reviews/<your rex-team name>.md): one entry per finding with severity
 (blocker, major, minor, nit), origin (new or pre-existing), file:line, what is wrong, the evidence, and the
-fix you suggest. End with a verdict: approve, approve with nits, or changes needed.
+fix you suggest. A blocker or major also states its blast radius: what breaks,
+for whom, and whether it can be undone. End with a verdict: approve, approve with nits, or changes needed.
 
 Report once per task or follow-up: write the report to a file (for example
 `$TMPDIR/reports/<your rex-team name>.txt`) and run
