@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Reviewer templates and `review-rules.md`: the session that owns the change runs the tests, linters and mutations first and names their output; a reviewer does not rerun them, reproduces only a blocker or major, and stops at the time box (15 minutes by default). What a reviewer did not cover counts as not reviewed.
+- `reviewer-fable` is described as the reviewer to use when the review rules or the operator name it.
+
 ## 0.9.0 - 2026-12-17
 Parity with herdr-team and hardening, from the review of 16 December 2026.
 - Child hook (`hooks/helper_hook.py`, loaded by every Claude child with its launch settings): a usage limit or an API error is told to the parent; `ls` shows "waiting for a usage limit (resets X)" or "stopped: <error>" instead of "no status (a dialog?)"; `wait` does not end on a usage limit and returns 4 naming a stopped child. Needs Claude Code 2.1.234 or later for the quota notifications.
