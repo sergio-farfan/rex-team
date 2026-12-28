@@ -5,9 +5,9 @@
 --                 kill, adopt, whoami, templates, hooks, version), run with "rex do"
 --                 through the rex-team wrapper.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.9.0
+--  Version      : 0.10.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-17
+--  Updated      : 2026-12-28
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -360,9 +360,12 @@ function commands.whoami()
 end
 
 function commands.spawn()
-  local opts, rest = parse({ cwd = "value", model = "value", effort = "value", profile = "value", peers = "value", ["dry-run"] = "switch", here = "switch", ["outlive-parent"] = "switch" }, function(words)
+  local opts, rest = parse({ cwd = "value", model = "value", effort = "value", profile = "value", peers = "value", ["dry-run"] = "switch", here = "switch", ["outlive-parent"] = "switch", board = "switch", ["no-board"] = "switch" }, function(words)
     return words[1] == "cmd" and #words >= 2
   end)
+  if opts.board and opts["no-board"] then
+    util.usage("--board and --no-board exclude each other")
+  end
   need_me()
   local words = {}
   for i = 3, #rest do
@@ -375,6 +378,7 @@ function commands.spawn()
     cwd = abs(opts.cwd) or rex.args.cwd, model = opts.model, effort = opts.effort, profile = opts.profile,
     peers = util.split_list(opts.peers), here = opts.here, dry_run = opts["dry-run"],
     outlive_parent = opts["outlive-parent"],
+    board = opts.board or (not opts["no-board"] and nil), -- true, false, or nil: as the switch file says
   })
   say(rec.dry_run and rex.json.encode(rec, { indent = true }) or string.format("started %s in %s", rec.name, rec.block_id))
   return out(rec)
@@ -632,7 +636,7 @@ function commands.ls()
         end) or rec
       end
     end
-    rows[#rows + 1] = { name = rec.name, block_id = rec.block_id, state = eff, status = raw, kind = rec.kind, parent = rec.parent_name, started_at = rec.started_at, resumable = rec.resumable }
+    rows[#rows + 1] = { name = rec.name, block_id = rec.block_id, parent_id = rec.parent, parent_was_agent = rec.parent_was_agent, program = rec.program, state = eff, status = raw, kind = rec.kind, parent = rec.parent_name, started_at = rec.started_at, resumable = rec.resumable }
     if rec.kind ~= "cmd" and eff ~= "gone" then
       -- How a message reaches it now: "inbox" when its Claude Code session
       -- has registered the hook (it is then never typed into), and "waiter"
@@ -724,6 +728,11 @@ function commands.wait()
   end
 end
 
+-- Two siblings may write to each other when their parent named them as peers, or put both on the shared board.
+local function peers_of(a, b)
+  return util.contains(a.peers, b.short_name) or util.contains(b.peers, a.short_name) or (a.board == true and b.board == true)
+end
+
 -- Who "to" names for send: the parent, one of this pane's children,
 -- or a peer sibling. A word that fits more than one of them is never guessed
 -- at. Returns the target (a record, or { block_id, name } for the parent),
@@ -750,7 +759,7 @@ local function resolve(to)
       local peers, others = {}, {}
       for _, s in ipairs(registry.children(myrec.parent)) do
         if s.block_id ~= me then
-          local is_peer = util.contains(myrec.peers, s.short_name) or util.contains(s.peers, myrec.short_name)
+          local is_peer = peers_of(myrec, s)
           local list = is_peer and peers or others
           list[#list + 1] = s
         end
@@ -786,7 +795,7 @@ local function resolve(to)
     util.fail("refused: " .. to .. " fits " .. table.concat(kinds, " and ") .. "; use the pane id in brackets")
   end
   local target = found[1].rec
-  if found[1].sibling and not (util.contains(myrec.peers, target.short_name) or util.contains(target.peers, myrec.short_name)) then
+  if found[1].sibling and not peers_of(myrec, target) then
     util.fail("refused: " .. target.name .. " is a sibling but not a peer (the parent names peers with spawn --peers)")
   end
   return target, my, myrec

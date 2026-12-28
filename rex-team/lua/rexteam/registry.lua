@@ -4,9 +4,9 @@
 --  Description  : One validated JSON record per agent pane, named after the pane's
 --                 block id.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.9.0
+--  Version      : 0.10.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-17
+--  Updated      : 2026-12-28
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -42,7 +42,7 @@ local TYPES = {
   parent_conversation = "string", adopted_from = "string", status_mark = "string",
   closing = "number", task_sent_at = "number", resume_wait_s = "number",
   seen_status = "boolean", seen_working = "boolean", ended_noted = "boolean", outlive_parent = "boolean",
-  resumable = "boolean", parent_was_agent = "boolean",
+  resumable = "boolean", parent_was_agent = "boolean", board = "boolean",
   layout = "string",
 }
 

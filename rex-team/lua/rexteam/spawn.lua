@@ -5,9 +5,9 @@
 --                 with the launch queue and the hook settings file. Shared by the
 --                 rex-team command and the palette actions.
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.9.0
+--  Version      : 0.10.0
 --  Created      : 2026-12-03
---  Updated      : 2026-12-17
+--  Updated      : 2026-12-28
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1: "rex do" scripts, and init.lua for the palette actions
@@ -437,6 +437,7 @@ local function launch(p, full, parent_name, command, program, task, peers, queue
     registry.refresh()
     room(p, full)
   end
+  local on_board = p.with_board ~= nil and p.with_board() or nil
   -- What the record says about the parent is read before the pane opens, so
   -- the record can be written straight after.
   local about = {
@@ -496,6 +497,7 @@ local function launch(p, full, parent_name, command, program, task, peers, queue
     cwd = p.cwd,
     task = task and task:sub(1, 200) or nil,
     peers = peers,
+    board = on_board or nil,
     outlive_parent = p.outlive_parent or nil,
     started_at = os.time(),
   }
@@ -563,8 +565,41 @@ local function launch(p, full, parent_name, command, program, task, peers, queue
   return rec
 end
 
+-- The shared board of a team: a separate program (agent-wall). "invite" opens the parent's board if there is none and
+-- prints the sentences a child's task needs. Switched on with the word "on" in ~/.config/rex-team/board. A template with
+-- "review" in its name is left out unless --board is given: on the board reviewers would read each other's findings.
+function M.board_wanted(p)
+  if p.kind == "cmd" or p.board == false or not util.in_script() then
+    return false -- a palette action runs in the server, where the board could not tell whose child it is
+  end
+  if p.board then
+    return true
+  end
+  local word = (util.read_file(util.home() .. "/.config/rex-team/board") or ""):match("^%s*(%S*)")
+  return word == "on" and not p.kind:lower():find("review", 1, true)
+end
+
+-- The sentences, or nil when there is no board to be had: a note then, never a reason not to start the child.
+local function invitation(dry_run)
+  local program = os.getenv("REX_TEAM_BOARD_CMD") or (util.home() .. "/.local/share/agent-wall/agent-wall")
+  local words = { program, "invite" }
+  if dry_run then
+    words[3] = "--dry-run"
+  end
+  local r = rex.exec(words, { timeout = 30 }) -- seconds; the launch queue waits meanwhile
+  local said = r and r.stderr or ""
+  if said ~= "" then
+    io.stderr:write(said) -- as the program words it: who is on which board, or why there is none
+  end
+  if not r or not r.ok or (r.stdout or "") == "" then
+    util.warn("this child starts without the board")
+    return nil
+  end
+  return (r.stdout:gsub("%s+$", ""))
+end
+
 -- p = { parent, session_id, kind, short_name, words (list), cwd, model,
---       effort, profile, peers (list), here, dry_run, outlive_parent }
+--       effort, profile, peers (list), here, dry_run, outlive_parent, board (true, false or nil) }
 function M.spawn(p)
   if not p.kind or not p.short_name then
     util.usage("usage: spawn [options] <template> <name> <task...>, or spawn [options] cmd <name> -- <program...>")
@@ -664,10 +699,24 @@ function M.spawn(p)
       end
       tail[#tail + 1] = "Your peers, whom you may message with " .. cmd .. ' send <name> "<text>": ' .. table.concat(names, ", ") .. "."
     end
-    command[#command + 1] = (t.body or "") .. "\n" .. task .. "\n" .. table.concat(tail, "\n")
+    local work, text = (t.body or "") .. "\n" .. task, table.concat(tail, "\n")
+    if M.board_wanted(p) then
+      -- asked for by the launch itself, once nothing can refuse it any more
+      p.with_board = function()
+        local said = invitation(p.dry_run)
+        if said then
+          command[#command] = work .. "\n" .. said .. "\n" .. text
+        end
+        return said ~= nil
+      end
+    end
+    command[#command + 1] = work .. "\n" .. text
   end
 
   if p.dry_run then
+    if p.with_board then
+      p.with_board()
+    end
     return { name = full, cwd = p.cwd, command = command, dry_run = true }
   end
 

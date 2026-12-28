@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 - 2026-12-28
+- A shared board (optional, off by default): `spawn --board` or `~/.config/rex-team/board` puts a child on the board of a separate program, whose `invite` prints what the child's task needs. Reviewers stay off it, `--no-board` leaves any child out, and a board that cannot be reached never stops a launch. Siblings that are both on the board may `send` to each other.
+- `ls --json` rows carry `parent_id`, `parent_was_agent` and `program`.
 - `review-rules.md` and reviewer templates: a blocker or major also states its blast radius (what breaks, for whom, and whether it can be undone).
 - Reviewer templates and `review-rules.md`: the session that owns the change runs the tests, linters and mutations first and names their output; a reviewer does not rerun them, reproduces only a blocker or major, and stops at the time box (15 minutes by default). What a reviewer did not cover counts as not reviewed.
 - `reviewer-fable` is described as the reviewer to use when the review rules or the operator name it.

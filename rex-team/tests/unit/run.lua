@@ -4,9 +4,9 @@
 --  Description  : Loads each test file and counts its assertions. Run by
 --                 tests/run-unit.sh under "rex do" (Rex's own Lua 5.1).
 --  Author       : Sergio Farfan <sergio.farfan@gmail.com>
---  Version      : 0.9.0
+--  Version      : 0.10.0
 --  Created      : 2026-12-04
---  Updated      : 2026-12-17
+--  Updated      : 2026-12-28
 --  License      : MIT (see LICENSE)
 --  Repository   : https://github.com/sergio-farfan/rex-team
 --  Runtime      : Lua 5.1 under "rex do" (Rex CLI)
@@ -37,7 +37,7 @@ do
 end
 local dir = rex.args.dir
 
-local FILES = { "util_test", "message_test", "templates_test", "registry_test", "agents_test", "confirm_test", "actions_test", "watcher_test", "guard_test", "outbox_test", "inbox_test", "runtime_test", "tabs_test" }
+local FILES = { "util_test", "message_test", "templates_test", "registry_test", "agents_test", "confirm_test", "actions_test", "watcher_test", "guard_test", "outbox_test", "inbox_test", "runtime_test", "tabs_test", "board_test" }
 FILES[#FILES + 1] = "parity_test"
 
 -- The counters live in a table, not in plain locals: in Rex's Lua an error

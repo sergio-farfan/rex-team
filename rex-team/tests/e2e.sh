@@ -9,9 +9,9 @@
 #                 Every wait polls up to a deadline; nothing depends on a
 #                 fixed sleep being long enough.
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
-#  Version      : 2.1.0
+#  Version      : 2.2.0
 #  Created      : 2026-12-03
-#  Updated      : 2026-12-17
+#  Updated      : 2026-12-28
 #  License      : MIT (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash 3.2 or later  |  python3  |  rex, inside a Rex pane
@@ -20,8 +20,9 @@
 OUT=$1; STATE=$2
 TESTS=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$TESTS")
 export REX_TEAM_STATE=$STATE REX_TEAM_TEMPLATES=$STATE/templates REX_TEAM_EXTRA_AGENTS=bash REX_TEAM_SWEEP_S=10
+export REX_TEAM_BOARD_CMD=/usr/bin/false   # whatever this machine's switch file says, no real board is opened
 RT=${RT:-$ROOT/rex-team}; export RT
-ENVS="REX_TEAM_STATE=$STATE REX_TEAM_TEMPLATES=$STATE/templates REX_TEAM_EXTRA_AGENTS=bash REX_TEAM_SWEEP_S=10 RT=$RT"
+ENVS="REX_TEAM_BOARD_CMD=/usr/bin/false REX_TEAM_STATE=$STATE REX_TEAM_TEMPLATES=$STATE/templates REX_TEAM_EXTRA_AGENTS=bash REX_TEAM_SWEEP_S=10 RT=$RT"
 pass=0; fail=0; LAST=""
 INBOX=$STATE/inbox.txt; : >"$INBOX"; mkdir -p "$STATE/unblock"
 log() { echo "$*" >>"$OUT"; }
@@ -110,7 +111,7 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
 stp idle   # this pane reports its state, as every pane rex-team types into must
 
 # ---- 1. the command line
-check version 0 "$RT" version;             has version-text '^rex-team 0\.9\.0$'
+check version 0 "$RT" version;             has version-text '^rex-team 0\.10\.0$'
 check help 0 "$RT" help;                   has help-text 'rex-team spawn'
 check no-args 2 "$RT"
 check unknown-command 2 "$RT" bogus
@@ -293,6 +294,22 @@ check read-a 0 "$RT" read a --lines 300;    hasnt nonpeer-not-typed 'hello-from-
 ME=$(field a parent)
 check ask-adopt 0 "$RT" send a "RUN adopt $ME"
 screen child-cannot-adopt-from-a-live-parent 30 a 'fake: ran: .*refused.*still runs an agent'
+# siblings on the shared board write to each other without --peers; one that is not on it stays out
+printf '#!/bin/sh\necho "BOARD-SENTENCE for $1"\n' >"$STATE/fake-board"; chmod 700 "$STATE/fake-board"
+check board-both 2 "$RT" spawn --board --no-board fake x "task x"; has board-both-reason 'exclude each other'
+check spawn-d 0 env REX_TEAM_BOARD_CMD="$STATE/fake-board" "$RT" spawn --board fake d "task d"
+check spawn-e 0 env REX_TEAM_BOARD_CMD="$STATE/fake-board" "$RT" spawn --board fake e "task e"
+screen board-sentence-in-the-task 30 d 'BOARD-SENTENCE for invite'
+check spawn-f 0 "$RT" spawn --board fake f "task f";   has no-board-to-be-had 'this child starts without the board'
+check wait-def 0 "$RT" wait --timeout 120
+check board-peer 0 "$RT" send d "PEER e hello-from-d"
+screen board-peer-arrives 30 e 'input \[<rex-team from="[A-Za-z0-9_-]+-d".*hello-from-d'
+check not-on-the-board 0 "$RT" send c "PEER d hello-from-c"
+screen not-on-the-board-refused 30 c 'fake: send said: .*-d is a sibling but not a peer'
+check board-refused-f 0 "$RT" send f "PEER d hello-from-f"
+screen no-rights-from-a-refused-board 30 f 'fake: send said: .*-d is a sibling but not a peer'
+is ls-names-the-parent "$("$RT" ls --json | python3 -I -c 'import json,sys; print(sorted({(r["parent_id"], r["parent_was_agent"]) for r in json.load(sys.stdin)}))')" "[('$REX_BLOCK', True)]"
+check kill-d 0 "$RT" kill d; check kill-e 0 "$RT" kill e; check kill-f 0 "$RT" kill f   # at most 10 children live, and later parts need the room
 
 # ---- 10. records that are damaged or forged are not used
 echo 'this is not json {' >"$STATE/agents/00000000-0000-4000-8000-00000000dead.json"

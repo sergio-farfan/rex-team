@@ -7,16 +7,19 @@
 #                 messages between parent, children and peer siblings, reads and
 #                 closes children. A thin wrapper: the work is Lua run with "rex do".
 #  Author       : Sergio Farfan <sergio.farfan@gmail.com>
-#  Version      : 0.9.0
+#  Version      : 0.10.0
 #  Created      : 2026-12-03
-#  Updated      : 2026-12-17
+#  Updated      : 2026-12-28
 #  License      : MIT (see LICENSE)
 #  Repository   : https://github.com/sergio-farfan/rex-team
 #  Runtime      : bash  |  Python >= 3.9  |  rex (Rex CLI, Lua 5.1)
 # ==============================================================================
 # Usage:
 #   rex-team spawn [--cwd DIR] [--model M] [--effort E] [--profile P] [--peers a,b] [--here]
-#                  [--outlive-parent] [--dry-run] <template> <name> "<task>"
+#                  [--outlive-parent] [--board|--no-board] [--dry-run] <template> <name> "<task>"
+#                  --board: put the child on the team's shared board (agent-wall, a separate program); without
+#                  either option the first word of ~/.config/rex-team/board decides (on, or anything else),
+#                  and reviewers stay off it
 #   rex-team spawn [--cwd DIR] [--here] [--outlive-parent] cmd <name> -- <program> [args...]
 #   rex-team ls [--all]                      this pane's children (--all: everyone's)
 #   rex-team wait [--any] [--ignore-blocked] [--timeout S]
