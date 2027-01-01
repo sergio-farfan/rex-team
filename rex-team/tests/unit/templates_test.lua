@@ -191,6 +191,40 @@ return function(t)
   t.eq(profile_with("tu", "ANTHROPIC_AUTH_TOKEN=tok-real\nPROFILE_TOKEN_ENV=A"), nil, "a real token line stays refused beside a token source")
   t.eq(profile_with("ts", "PROFILE_TOKEN=x"), nil, "other PROFILE_ keys stay refused")
 
+  -- The roles that are shipped: what their own texts forbid is denied too. Reviewers keep Agent: a security review starts subagents.
+  local real_dir = templates.dir
+  templates.dir = function()
+    return util.root() .. "/templates"
+  end
+  local shipped = {}
+  for _, role in ipairs(templates.list()) do
+    shipped[#shipped + 1] = role.name
+    -- as spawn builds it: options are put in before and after, and the task comes last
+    local argv = templates.load(role.name).argv
+    templates.set_flag(argv, "--model", "m")
+    templates.set_flag(argv, "--settings", "/s.json")
+    local denied, at = {}, nil
+    for i, word in ipairs(argv) do
+      if word == "--disallowedTools" then
+        at = i + 1
+      end
+    end
+    while at and argv[at] and argv[at]:sub(1, 1) ~= "-" do
+      denied[argv[at]] = true
+      at = at + 1
+    end
+    t.ok(at ~= nil and argv[at] ~= nil, role.name .. ": an option follows the rules, or they would take the task as one more")
+    local want = { ["mcp__*git__git_*"] = true, ["mcp__*github*"] = true, Workflow = true }
+    for _, command in ipairs({ "git commit", "git push", "git reset", "git stash", "git rebase", "git merge", "git checkout", "git restore", "git clean", "gh pr create", "gh pr merge", "gh issue create", "gh release create" }) do
+      want["Bash(" .. command .. " *)"] = true
+    end
+    want["Agent"] = not role.name:find("review", 1, true) or nil
+    want["Edit(/**)"] = not role.name:find("^implementer") or nil
+    t.eq(denied, want, role.name .. ": what it denies")
+  end
+  t.eq(#shipped, 8, "all eight roles were looked at")
+  templates.dir = real_dir
+
   -- program_index
   t.eq(templates.program_index({ "claude", "--model", "x" }), 1, "program is the first word")
   t.eq(templates.program_index({ "env", "A=1", "B_2=x y", "claude", "--model" }), 4, "program after env and its variables")

@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Role templates refuse more of what their texts forbid (`--disallowedTools`): `git commit`, `push`, `reset`, `stash`, `rebase`, `merge`, `checkout`, `restore` and `clean`; `gh pr create`, `gh pr merge`, `gh issue create` and `gh release create`; the MCP tools that `mcp__*git__git_*` and `mcp__*github*` match; `Workflow`; and `Agent`, except for the reviewers, whose security review starts subagents. Reading forms go too (`git stash list`, the reading tools of a GitHub MCP server); other `git` and `gh` commands still read. This is a list of the common ones, not a wall: `git revert`, `gh api` or `git -C . push` are not on it, because a rule matches a command as it is written. Rex keeps the rules when it resumes a child.
+
 ## 0.10.0 - 2026-12-28
 - A shared board (optional, off by default): `spawn --board` or `~/.config/rex-team/board` puts a child on the board of a separate program, whose `invite` prints what the child's task needs. Reviewers stay off it, `--no-board` leaves any child out, and a board that cannot be reached never stops a launch. Siblings that are both on the board may `send` to each other.
 - `ls --json` rows carry `parent_id`, `parent_was_agent` and `program`.
